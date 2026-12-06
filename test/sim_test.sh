@@ -34,7 +34,7 @@ printf '[Desktop Entry]\nType=Application\nName=Desk\nExec=%s\nX-Cap-Resources=g
 printf '%s\n' "$T/bin/storeapp" >"$T/dpkg/fakestore.list"
 printf 'fakestore lora  Fake Store App\n' >"$T/share/known-apps.list"
 
-CAP="python3 $ROOT/pkg/usr/bin/cap"
+CAP="python3 $ROOT/pkg/usr/bin/cap-power"
 FAIL=0
 start() { python3 "$ROOT/pkg/usr/lib/cap-power/capd.py" 2>>"$T/capd.log" & PID=$!; for _ in $(seq 50); do [ -S $T/run/ctl ] && break; sleep 0.1; done; }
 stop()  { kill $PID 2>/dev/null; wait $PID 2>/dev/null; [ ! -S $T/run/ctl ] || { echo "  FAIL socket left behind"; FAIL=1; }; }
@@ -48,7 +48,7 @@ check "s['profile']" lora1262 "detected LoRa-1262 via 0x43"
 check "s['rail']" False "rail off at start"
 grep -q '^profile=lora1262$' "$T/run/status.txt" && grep -q '^res=lora|off|$' "$T/run/status.txt" && echo "  ok   status.txt for the app" || { echo "  FAIL status.txt"; FAIL=1; }
 check "s['apps_known']" 4 "4 known apps (apps.d x2, X-Cap-Resources, Store list)"
-echo "-- cap use lora: fast power-up, nothing slept at power-up"
+echo "-- cap-power use lora: fast power-up, nothing slept at power-up"
 $CAP use lora --tag demo -- python3 -c "import time;time.sleep(2.5)" & J=$!
 sleep 0.5
 check "s['rail']" True "rail on while app runs"
@@ -86,9 +86,9 @@ railfile 255 "sysfs rail re-asserted"
 check "s['resources']['lora']['state']" active "lora re-activated"
 wait $J; sleep 3.5
 echo "-- an app switches the Cap off as it exits, and is the only user: accepted"
-"$T/bin/exitapp" & J=$!; sleep 0.8
+"$T/bin/exitapp" & J=$!; sleep 1.3
 check "'app:exitapp' in s['resources']['lora']['users']" True "exitapp holds lora"
-sleep 1.8
+sleep 1.3
 check "s['rail']" False "its own switch-off accepted (no power-cycle)"
 railfile 0 "sysfs rail stays off"
 wait $J; sleep 1
@@ -100,21 +100,25 @@ check "s['rail']" True "switched back on for the other user"
 railfile 255 "sysfs rail re-asserted"
 wait $J; wait $K; sleep 3
 echo "-- exec-watch: apps.d rule"
-"$T/bin/myapp" & J=$!; sleep 0.6
+"$T/bin/myapp" & J=$!; sleep 1.3
 check "'app:myapp' in s['resources']['lora']['users']" True "myapp start powers lora"
 check "s['apps_running']" "['myapp']" "listed as running"
-grep -q "app: myapp started (pid [0-9]*, seen via exec event" "$T/run/capd.log" && echo "  ok   recognised from the kernel start event" || { echo "  FAIL exec event"; grep 'app: myapp' "$T/run/capd.log"; FAIL=1; }
+if [ "$(st "s['exec_watch']")" = proc-connector ]; then
+  grep -q "app: myapp started (pid [0-9]*, seen via exec event" "$T/run/capd.log" && echo "  ok   recognised from the kernel start event" || { echo "  FAIL exec event"; grep 'app: myapp' "$T/run/capd.log"; FAIL=1; }
+else
+  echo "  ok   (no kernel process events as $(id -un): recognised by the 1 s scan)"
+fi
 wait $J; sleep 1.5
 check "s['resources']['lora']['users']" "[]" "myapp exit releases"
 echo "-- exec-watch: X-Cap-Resources in a .desktop file"
-"$T/bin/deskapp" & J=$!; sleep 0.6
+"$T/bin/deskapp" & J=$!; sleep 1.3
 check "'app:deskapp' in s['resources']['gnss']['users']" True "deskapp start powers gnss"
 wait $J
 echo "-- exec-watch: Store known-apps list (package -> programs)"
-"$T/bin/storeapp" & J=$!; sleep 0.6
+"$T/bin/storeapp" & J=$!; sleep 1.3
 check "'app:fakestore' in s['resources']['lora']['users']" True "store app (by package) powers lora"
 wait $J
-$CAP apps | grep -q '^fakestore' && echo "  ok   cap apps lists it" || { echo "  FAIL cap apps"; FAIL=1; }
+$CAP apps | grep -q '^fakestore' && echo "  ok   cap-power apps lists it" || { echo "  FAIL cap-power apps"; FAIL=1; }
 sleep 8
 echo "-- gpsd hook (hold/unhold), warm mode"
 $CAP hold gpsd gnss
@@ -147,8 +151,8 @@ check "s['rail']" False "mode off: rail off"
 if $CAP use lora -- true 2>&1 | grep -q 'could not power'; then echo "  ok   mode off refuses leases (app still runs)"; else echo "  FAIL mode off"; FAIL=1; fi
 $CAP mode auto >/dev/null
 check "s['mode']" auto "mode persisted/auto"
-echo "-- cap log"
-[ "$($CAP log -n 5 | wc -l)" = 5 ] && $CAP log -n 5 | grep -q '^20[0-9-]* [0-9:]* ' && echo "  ok   cap log shows capd's log" || { echo "  FAIL cap log"; FAIL=1; }
+echo "-- cap-power log"
+[ "$($CAP log -n 5 | wc -l)" = 5 ] && $CAP log -n 5 | grep -q '^20[0-9-]* [0-9:]* ' && echo "  ok   cap-power log shows capd's log" || { echo "  FAIL cap-power log"; FAIL=1; }
 echo "-- report"
 HOME=$T $CAP report >"$T/report.out" 2>&1
 if grep -q 'Report written' "$T/report.out" && grep -q '"sx1262"' $T/cap-report-lora1262-*.md; then echo "  ok   report file written"; else echo "  FAIL report"; cat "$T/report.out"; FAIL=1; fi

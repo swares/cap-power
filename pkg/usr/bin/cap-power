@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """cap - control the CardputerZero Cap power manager (capd).
 
-  cap status [--json]                 profile, mode, rail, per-resource state and users, battery
-  cap use RES[,RES] [--tag T] -- CMD  power RES on, run CMD, release when it exits
-  cap mode auto|on|off                auto: on demand | on: always powered | off: never powered
-  cap set KEY VALUE                   GNSS_MODE warm|off, WARM_HOLD s, GRACE s, AUTO_DETECT_OPENS yes|no
-  cap apps                            apps capd powers the Cap for (installed known apps), and which run
-  cap log [-f] [-n N]                 capd's log (last N lines, default 40; -f follows it)
-  cap probe                           quick hardware check of the fitted Cap
-  cap report [--out FILE]             full hardware + power report to share (unplug USB-C first)
-  cap hold NAME RES[,RES] / cap unhold NAME   named holds (used by the gpsd hook)
+  cap-power status [--json]                 profile, mode, rail, per-resource state and users, battery
+  cap-power use RES[,RES] [--tag T] -- CMD  power RES on, run CMD, release when it exits
+  cap-power mode auto|on|off                auto: on demand | on: always powered | off: never powered
+  cap-power set KEY VALUE                   GNSS_MODE warm|off, WARM_HOLD s, GRACE s, AUTO_DETECT_OPENS yes|no
+  cap-power apps                            apps capd powers the Cap for (installed known apps), and which run
+  cap-power log [-f] [-n N]                 capd's log (last N lines, default 40; -f follows it)
+  cap-power probe                           quick hardware check of the fitted Cap
+  cap-power report [--out FILE]             full hardware + power report to share (unplug USB-C first)
+  cap-power hold NAME RES[,RES] / cap-power unhold NAME   named holds (used by the gpsd hook)
 
 Resources: lora1262 Cap -> gnss, lora     cc1101 Cap (experimental) -> subghz, nfc
 """
@@ -149,7 +149,7 @@ def cmd_report(args):
 
 def cmd_use(args):
     if "--" not in args or args.index("--") == 0:
-        print("usage: cap use RES[,RES] [--tag T] -- CMD ...", file=sys.stderr)
+        print("usage: cap-power use RES[,RES] [--tag T] -- CMD ...", file=sys.stderr)
         return 2
     i = args.index("--")
     opts, cmd = args[:i], args[i + 1:]
@@ -160,7 +160,7 @@ def cmd_use(args):
         client = Client()
         client.call(op="acquire", res=res, tag=tag)
     except (OSError, RuntimeError) as e:
-        print(f"cap: warning: could not power {','.join(res)} ({e}); running anyway", file=sys.stderr)
+        print(f"cap-power: warning: could not power {','.join(res)} ({e}); running anyway", file=sys.stderr)
     try:
         return subprocess.call(cmd)
     except KeyboardInterrupt:
@@ -259,7 +259,7 @@ def main(argv):
         print(__doc__)
         return 2
     except (OSError, RuntimeError) as e:
-        print(f"cap: {e}", file=sys.stderr)
+        print(f"cap-power: {e}", file=sys.stderr)
         return 1
     return 0
 

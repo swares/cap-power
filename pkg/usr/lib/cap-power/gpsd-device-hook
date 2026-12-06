@@ -3,7 +3,7 @@
 # "<device> DEACTIVATE" after closing it. cap-power links /etc/gpsd/device-hook here.
 # ACTIVATE blocks until the Cap's GNSS is powered and awake.
 case "$2" in
-  ACTIVATE)   exec /usr/bin/cap hold gpsd gnss ;;
-  DEACTIVATE) exec /usr/bin/cap unhold gpsd ;;
+  ACTIVATE)   exec /usr/bin/cap-power hold gpsd gnss ;;
+  DEACTIVATE) exec /usr/bin/cap-power unhold gpsd ;;
 esac
 exit 0

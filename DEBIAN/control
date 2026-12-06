@@ -1,5 +1,5 @@
 Package: cap-power
-Version: 0.3.2-1
+Version: 0.4.0-1
 Architecture: arm64
 Section: utils
 Priority: optional
@@ -12,5 +12,6 @@ Description: CardputerZero Cap power manager
  nothing uses it, and wakes it when an app needs it. Works on the stock
  CardputerZero OS and Gh0st OS, and alongside Store apps that switch the Cap
  on themselves: known Store apps are recognised when they start. Provides the
- "Cap Power" launcher app, the capd service, the `cap` command (status, apps,
- use, mode, log, report), a gpsd device hook and a meshtasticd drop-in.
+ "Cap Power" launcher app, the capd service, the `cap-power` command (status, apps,
+ use, mode, log, report) and optional gpsd/meshtasticd extras. The service
+ runs without root.

@@ -237,7 +237,7 @@ static void build_ui(void)
         res_name[i] = label(scr, 6, 112 + i * 17, &lv_font_montserrat_12, C_TEXT);
         res_state[i] = label(scr, 70, 112 + i * 17, &lv_font_montserrat_12, C_TEXT);
         res_users[i] = label(scr, 140, 112 + i * 17, &lv_font_montserrat_12, C_TEXT);
-        lv_obj_set_width(res_users[i], W - 146);
+        lv_obj_set_size(res_users[i], W - 146, 16);          /* one line; "..." when longer */
         lv_label_set_long_mode(res_users[i], LV_LABEL_LONG_MODE_DOTS);
     }
     l_foot = label(scr, 6, 152, &lv_font_montserrat_12, C_DIM);
@@ -260,6 +260,23 @@ static const char *pretty_res(const char *r)
     if (!strcmp(r, "subghz")) return "Sub-GHz";
     if (!strcmp(r, "nfc")) return "NFC";
     return r;
+}
+
+/* "app:pocket-trail,auto:python3" -> "pocket-trail": show known apps by name; show other
+   users (leases, holds, open devices) only when no app is listed. */
+static void pretty_users(char *dst, size_t n, const char *users)
+{
+    char buf[64], apps[64] = "", other[64] = "";
+    snprintf(buf, sizeof buf, "%s", users);
+    for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
+        int is_app = !strncmp(tok, "app:", 4);
+        char *name = is_app ? tok + 4 : (!strncmp(tok, "auto:", 5) ? tok + 5 : tok);
+        char *list = is_app ? apps : other;
+        if (strstr(list, name)) continue;
+        if (*list) strncat(list, ", ", 63 - strlen(list));
+        strncat(list, name, 63 - strlen(list));
+    }
+    snprintf(dst, n, "%s", *apps ? apps : other);
 }
 
 static void cap_word(char *dst, size_t n, const char *s)
@@ -307,7 +324,9 @@ static void refresh_ui(void)
         lv_color_t c = have && !strcmp(r->state, "active") ? C_ON : C_DIM;
         lv_label_set_text(res_name[i], have ? pretty_res(r->name) : "");
         lv_label_set_text(res_state[i], have ? r->state : "");
-        lv_label_set_text(res_users[i], have ? r->users : "");
+        char users[64];
+        pretty_users(users, sizeof users, have ? r->users : "");
+        lv_label_set_text(res_users[i], users);
         lv_obj_set_style_text_color(res_name[i], c, 0);
         lv_obj_set_style_text_color(res_state[i], c, 0);
         lv_obj_set_style_text_color(res_users[i], c, 0);

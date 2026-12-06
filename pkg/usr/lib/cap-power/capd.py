@@ -3,7 +3,7 @@
 
 Owns the Cap's power policy. The Cap stays unpowered (or asleep) whenever nothing needs it,
 and is ready when something does. "Something" is any of:
-  * a lease over /run/cap/ctl (`cap use`, the socket API, the gpsd hook)
+  * a lease over /run/cap/ctl (`cap-power use`, the socket API, the gpsd hook)
   * a known app running (exec-watch: shipped Store list, X-Cap-Resources= in a .desktop file,
     or /usr/share/cap-power/apps.d/*.conf)
   * a process holding the Cap's devices open (auto mode)
@@ -34,7 +34,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import caphw  # noqa: E402
 
-VERSION = "0.3.2"
+VERSION = "0.4.0"
 CONF = os.environ.get("CAP_CONF", "/etc/default/cap-power")
 STATE_DIR = os.environ.get("CAP_STATE_DIR", "/var/lib/cap-power")
 RUN_DIR = os.environ.get("CAP_RUN_DIR", "/run/cap")
@@ -62,7 +62,7 @@ _log_lines = []
 
 def log(*a):
     """stderr (journal, where the image keeps one) plus /run/cap/capd.log (RAM, last LOG_KEEP
-    lines) so `cap log` works on images without a journal (Gh0st OS turns logging off)."""
+    lines) so `cap-power log` works on images without a journal (Gh0st OS turns logging off)."""
     msg = " ".join(str(x) for x in a)
     print(msg, file=sys.stderr, flush=True)
     _log_lines.append(time.strftime("%Y-%m-%d %H:%M:%S ") + msg)
@@ -349,7 +349,11 @@ def detect(d):
         cls = {"lora1262": Lora1262, "cc1101": CC1101Cap, "none": NoCap}[want]
         return cls, "config", False
     if not d.rail.available():
-        log("detect: no rail control (/sys/class/leds/ext_5v_out) - is this a CardputerZero?")
+        if os.path.exists(d.cfg["RAIL_LED"]):
+            log(f"detect: cannot write {d.cfg['RAIL_LED']}/brightness - is the tmpfiles rule applied? "
+                "(sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/cap-power.conf)")
+        else:
+            log("detect: no rail control (/sys/class/leds/ext_5v_out) - is this a CardputerZero?")
         return NoCap, "no-rail-control", False
     was = d.rail.get()
     d.rail.set(True)
@@ -371,25 +375,58 @@ def detect(d):
 
 
 # ======================================================================= inotify (auto mode)
-IN_OPEN, IN_NONBLOCK, IN_CLOEXEC = 0x20, 0o4000, 0o2000000
+IN_CLOSE_WRITE, IN_CLOSE_NOWRITE, IN_OPEN, IN_Q_OVERFLOW = 0x08, 0x10, 0x20, 0x4000
+IN_NONBLOCK, IN_CLOEXEC = 0o4000, 0o2000000
 
 
 class Inotify:
+    """Counts opens and closes of the Cap's device nodes, by any process of any user.
+    capd runs without root, so it can't look into other users' /proc/<pid>/fd; the kernel
+    still reports every open and close of a watched inode. capd's own brief opens show up
+    as an open/close pair and cancel out."""
+
     def __init__(self, paths):
         libc = ctypes.CDLL(None, use_errno=True)
         self.fd = libc.inotify_init1(IN_NONBLOCK | IN_CLOEXEC)
         if self.fd < 0:
             raise OSError(ctypes.get_errno(), "inotify_init1")
+        self.wd = {}
+        self.count = {}
         for p in paths:
-            if os.path.exists(p) and libc.inotify_add_watch(self.fd, p.encode(), IN_OPEN) < 0:
-                log(f"auto: cannot watch {p}")
+            w = libc.inotify_add_watch(self.fd, p.encode(), IN_OPEN | IN_CLOSE_WRITE | IN_CLOSE_NOWRITE)
+            if w < 0:
+                log(f"auto: cannot watch {p} (errno {ctypes.get_errno()})")
+            else:
+                self.wd[w] = p
+                self.count[p] = 0
 
     def drain(self):
-        try:
-            while os.read(self.fd, 4096):
-                pass
-        except BlockingIOError:
-            pass
+        """Apply queued events. Returns True if the queue overflowed (counts unreliable)."""
+        overflow = False
+        while True:
+            try:
+                buf = os.read(self.fd, 8192)
+            except BlockingIOError:
+                return overflow
+            i = 0
+            while i + 16 <= len(buf):
+                wd, mask, _cookie, ln = struct.unpack_from("=iIII", buf, i)
+                i += 16 + ln
+                if mask & IN_Q_OVERFLOW:
+                    overflow = True
+                p = self.wd.get(wd)
+                if p is None:
+                    continue
+                if mask & IN_OPEN:
+                    self.count[p] += 1
+                if mask & (IN_CLOSE_WRITE | IN_CLOSE_NOWRITE):
+                    self.count[p] = max(0, self.count[p] - 1)
+
+    def seed(self, visible):
+        """Start from what /proc shows (exact for root or same-user processes)."""
+        for p, pids in visible.items():
+            if p in self.count:
+                self.count[p] = len(pids)
 
 
 def holders(paths):
@@ -608,7 +645,7 @@ class ProcConnector:
                 if any(k == "exec" and p == child.pid for k, p, _ in self.events()):
                     return
         self.sock.close()
-        raise OSError("the kernel sends no process events (CONFIG_PROC_EVENTS off?)")
+        raise OSError("none arrive - CONFIG_PROC_EVENTS off?")
 
     def events(self):
         out = []
@@ -687,6 +724,10 @@ class Capd:
         devs = [d for d, rs in self.profile.dev_resources().items() if res in rs and os.path.exists(d)]
         if not devs:
             return False
+        if self.ino:
+            self.ino.drain()
+            if any(self.ino.count.get(d, 0) > 0 for d in devs):
+                return True
         return any(holders(devs).values())
 
     def timer(self, key, secs):
@@ -765,6 +806,8 @@ class Capd:
         o |= {f"app:{n}" for n in self.apps.values()}
         for pids in self.auto_pids.values():
             o |= {self.owner_of(p) for p in pids}
+        if self.held_res and not self.apps and not any(self.auto_pids.values()):
+            o.add("device")             # open by a process capd can't see (another user)
         return o
 
     def check_rail(self):
@@ -784,7 +827,7 @@ class Capd:
             users = sorted({u for r in self.profile.resources for u in self.users(r)})
             owners = self.owners()
             self.set_rail(False)
-            if users and len(owners) <= 1 and all(o.startswith(("app:", "pid:")) for o in owners):
+            if users and len(owners) <= 1 and all(o.startswith(("app:", "pid:", "device")) for o in owners):
                 # The only user is one app (with its own open devices): it switched the Cap off
                 # itself, normally as it exits. Respect that instead of power-cycling the Cap.
                 log(f"rail: switched off by its only user {sorted(owners)} - accepting")
@@ -829,7 +872,7 @@ class Capd:
     # ---------------------------------------------------------- resource transitions
     def bring_up(self, res):
         if self.mode == "off":
-            raise RuntimeError("cap mode is off")
+            raise RuntimeError("cap-power mode is off")
         if res not in self.profile.resources:
             raise RuntimeError(f"resource '{res}' not available on profile '{self.profile.name}'")
         self.cancel(f"release:{res}")
@@ -928,13 +971,19 @@ class Capd:
         devres = self.profile.dev_resources()
         if not devres:
             return
-        h = holders([d for d in devres if os.path.exists(d)])
+        h = holders([d for d in devres if os.path.exists(d)])      # only what capd may see
+        if self.ino and self.ino.drain():
+            log("auto: event queue overflowed - recounting from what /proc shows")
+            self.ino.seed(h)
         want, want_pids = {}, {}
         for dev, pids in h.items():
+            n = self.ino.count.get(dev, 0) if self.ino else len(pids)
+            if not pids and n <= 0:
+                continue
             for r in devres[dev]:
-                if pids:
-                    want.setdefault(r, []).extend(sorted({comm(p) for p in pids}))
-                    want_pids.setdefault(r, set()).update(pids)
+                names = sorted({comm(p) for p in pids}) or ["(device open)"]
+                want.setdefault(r, []).extend(names)
+                want_pids.setdefault(r, set()).update(pids)
         self.held_res = set(want)
         self.auto_pids = want_pids
         if self.cfg["AUTO_DETECT_OPENS"] != "yes" or self.mode == "off":
@@ -947,7 +996,8 @@ class Capd:
         for r in self.profile.resources:
             before, after = self.auto.get(r), want.get(r)
             if after and not before:
-                log(f"auto: {r} opened by {after} (pid {','.join(map(str, sorted(want_pids[r])))})")
+                pids = ",".join(map(str, sorted(want_pids.get(r, ()))))
+                log(f"auto: {r} opened by {after}" + (f" (pid {pids})" if pids else ""))
                 self.auto[r] = after
                 try:
                     self.bring_up(r)
@@ -1209,6 +1259,7 @@ class Capd:
             paths = [p for p in self.profile.dev_resources() if os.path.exists(p)]
             if paths:
                 self.ino = Inotify(paths)
+                self.ino.seed(holders(paths))
                 self.sel.register(self.ino.fd, selectors.EVENT_READ, "ino")
         except OSError as e:
             log(f"auto: inotify unavailable: {e}")
@@ -1219,7 +1270,7 @@ class Capd:
                 self.pc = ProcConnector()
                 self.sel.register(self.pc.sock, selectors.EVENT_READ, "proc")
             except OSError as e:
-                log(f"apps: no kernel process events ({e}); scanning /proc every second instead")
+                log(f"apps: kernel process events unavailable ({e}); scanning /proc every second instead")
             self.registry.changed()
             self.reload_registry()
         if self.mode == "on":
@@ -1252,7 +1303,6 @@ class Capd:
                         self.on_proc_events()
                     if self.profile.resources:
                         self.app_scan()         # attribute the opener to its app first
-                    self.ino.drain()
                     self.auto_scan()
                     last["scan"] = time.monotonic()
                 elif key.data == "proc":
@@ -1316,9 +1366,6 @@ class Capd:
 
 
 def main():
-    if os.geteuid() != 0 and not caphw.SIM:
-        log("capd must run as root")
-        return 1
     Capd().serve()
     return 0
 

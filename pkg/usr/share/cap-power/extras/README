@@ -1,0 +1,16 @@
+Optional extras for cap-power. They are not installed automatically: each touches
+another package's configuration, which the CardputerZero Store doesn't allow a package
+to do. Auto mode already powers the Cap when gpsd or meshtasticd opens it; these only
+give those daemons the Cap *before* they open it.
+
+gpsd: wake the GNSS before gpsd opens it (if you don't have a device hook already)
+  sudo ln -s /usr/lib/cap-power/gpsd-device-hook /etc/gpsd/device-hook
+  and point gpsd at the Cap's GNSS in /etc/default/gpsd:   DEVICES="/dev/serial0"
+
+meshtasticd: give it the radio for its whole lifetime
+  sudo mkdir -p /etc/systemd/system/meshtasticd.service.d
+  sudo cp /usr/share/cap-power/extras/meshtasticd-cap-power.conf \
+          /etc/systemd/system/meshtasticd.service.d/cap-power.conf
+  sudo systemctl daemon-reload && sudo systemctl restart meshtasticd
+
+Undo: remove the link / the drop-in file and run sudo systemctl daemon-reload.

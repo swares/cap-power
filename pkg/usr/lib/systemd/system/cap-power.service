@@ -1,13 +1,17 @@
 [Unit]
 Description=CardputerZero Cap power manager (keeps the Cap asleep until an app needs it)
 Documentation=file:///usr/share/doc/cap-power/README.md
-After=systemd-modules-load.service
+After=systemd-modules-load.service systemd-tmpfiles-setup.service
 Before=gpsd.service gpsd.socket
 
 [Service]
 Type=simple
 ExecStart=/usr/bin/python3 -I /usr/lib/cap-power/capd.py
 ExecReload=/bin/kill -HUP $MAINPID
+# No root: a throwaway system user, with only the groups for the Cap's devices
+# (gpio: ext_5v_out via tmpfiles + pinctrl; spi; i2c; dialout: the GNSS UART).
+DynamicUser=yes
+SupplementaryGroups=gpio spi i2c dialout
 RuntimeDirectory=cap
 RuntimeDirectoryMode=0755
 StateDirectory=cap-power

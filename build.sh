@@ -21,7 +21,7 @@ install -m 755 "$APP_BIN" "$STAGE/usr/bin/cap-power-app"
 find "$STAGE" -name __pycache__ -prune -exec rm -rf {} +
 find "$STAGE" -type d -exec chmod 755 {} +
 find "$STAGE" -type f ! -path '*/usr/bin/cap-power-app' -exec chmod 644 {} +
-chmod 755 "$STAGE"/DEBIAN/{postinst,prerm,postrm} "$STAGE"/usr/bin/cap \
+chmod 755 "$STAGE"/DEBIAN/{postinst,prerm,postrm} "$STAGE"/usr/bin/cap-power \
           "$STAGE"/usr/lib/cap-power/capd.py "$STAGE"/usr/lib/cap-power/gpsd-device-hook
 mkdir -p dist
 dpkg-deb --root-owner-group -Zxz --build "$STAGE" "dist/cap-power_${VER}_arm64.deb"

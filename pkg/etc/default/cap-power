@@ -1,5 +1,5 @@
 # cap-power: CardputerZero Cap power manager settings.
-# Settings changed from the Cap app or `cap set`/`cap mode` are stored in
+# Settings changed from the Cap app or `cap-power set`/`cap-power mode` are stored in
 # /var/lib/cap-power and override the values here.
 
 # Which Cap is fitted: auto | lora1262 | cc1101 | none   (auto-detected at every boot)
@@ -9,8 +9,8 @@ CAP_PROFILE=auto
 MODE=auto
 
 # Power the Cap when any program opens its devices (/dev/spidev0.1, /dev/ttyS0, /dev/spidev0.2),
-# even if it does not use `cap use`. Caveat: such a program's very first access can
-# happen before the Cap is ready; if it fails at startup, start it again or use `cap use`.
+# even if it does not use `cap-power use`. Caveat: such a program's very first access can
+# happen before the Cap is ready; if it fails at startup, start it again or use `cap-power use`.
 AUTO_DETECT_OPENS=yes
 
 # Power the Cap as soon as a known app starts, ideally before it touches the hardware:
@@ -22,7 +22,7 @@ EXEC_WATCH=yes
 # Apps that switch /sys/class/leds/ext_5v_out themselves:
 #   adopt:  capd takes over a switch-on (turns the Cap off once no program uses it). If an app
 #           switches it off, capd accepts that when the app is the only user (it is exiting),
-#           and switches it back on if another app, a `cap use` lease, a hold or Mode On needs it
+#           and switches it back on if another app, a `cap-power use` lease, a hold or Mode On needs it
 #   ignore: leave whatever apps do alone
 EXTERNAL_RAIL=adopt
 
@@ -52,5 +52,5 @@ RAIL_LED=/sys/class/leds/ext_5v_out
 # Its power is never switched off again (shares SPI with the display; see the README).
 CC1101_SETTLE_MS=1500
 
-# Where `cap report` tells you to submit hardware reports (GitHub "new issue" URL).
+# Where `cap-power report` tells you to submit hardware reports (GitHub "new issue" URL).
 REPORT_URL=https://github.com/swares/cap-power/issues/new

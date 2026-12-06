@@ -7,7 +7,7 @@ Keep a **CardputerZero** Cap installed without draining the battery. The Cap sta
 | Cap | Support | Resources |
 |---|---|---|
 | Cap LoRa-1262 (SX1262 LoRa + AT6668 GNSS) | tested on hardware | `gnss`, `lora` |
-| Cap CC1101 (CC1101 Sub-GHz + ST25R3916 NFC) | **experimental**: pins confirmed from other apps' sources, not yet run with cap-power (please send a `cap report`) | `subghz`, `nfc` |
+| Cap CC1101 (CC1101 Sub-GHz + ST25R3916 NFC) | **experimental**: pins confirmed from other apps' sources, not yet run with cap-power (please send a `cap-power report`) | `subghz`, `nfc` |
 
 ## What it saves (Cap LoRa-1262, measured at the battery)
 
@@ -23,24 +23,24 @@ Keep a **CardputerZero** Cap installed without draining the battery. The Cap sta
 Download the `.deb` from [Releases](https://github.com/swares/cap-power/releases), then:
 
 ```bash
-sudo apt install ./cap-power_0.3.2-1_arm64.deb
+sudo apt install ./cap-power_0.4.0-1_arm64.deb
 ```
 
-Open **Cap Power** from the launcher (reboot if it doesn't show up yet), or use `cap status` in a terminal. Fit or remove a Cap only with the device powered off, and always fit the LoRa antenna first.
+Open **Cap Power** from the launcher (reboot if it doesn't show up yet), or use `cap-power status` in a terminal. Fit or remove a Cap only with the device powered off, and always fit the LoRa antenna first.
 
 ## How apps get the Cap: usually nothing to do
 
-- **About 40 Store apps that use a Cap are recognised when they start** (Meshtastic and MeshCore clients, APRS, LoRa scanners, GPS and mapping apps, Sub-GHz and NFC tools). capd powers the parts each one uses, within milliseconds where the kernel reports process starts, otherwise within about a second. See `cap apps`.
+- **About 40 Store apps that use a Cap are recognised when they start** (Meshtastic and MeshCore clients, APRS, LoRa scanners, GPS and mapping apps, Sub-GHz and NFC tools). capd powers the parts each one uses, within milliseconds where the kernel reports process starts, otherwise within about a second. See `cap-power apps`.
 - **cap-power works alongside apps that switch the Cap on themselves** (most Store apps write `ext_5v_out`). capd takes over the switch-on, never puts a part to sleep while a program has its device open, and turns the Cap off after no program uses it. An app switching the Cap off as it exits is respected; capd only switches it back on if something else still needs it.
-- **`cap log`** shows what capd is doing, even on images without a system journal (Gh0st OS).
+- **`cap-power log`** shows what capd is doing, even on images without a system journal (Gh0st OS).
 - **Auto mode** powers the Cap when any program opens its devices, so unlisted apps work too. Caveat: such an app's very first access can happen before the Cap is ready.
-- **GPS apps using gpsd** wake the GNSS through gpsd's device hook. On install, gpsd is pointed at the Cap's GNSS if it has no device yet.
-- **`meshtasticd`** gets the radio through a systemd drop-in.
+- **gpsd and meshtasticd** are covered by auto mode; optional extras give them the Cap before they open it (see the docs).
+- **No root:** the background service runs as an unprivileged system user, with only the groups for the Cap's devices.
 
 ### For app developers: one line
 
 - In your `.desktop` file: `X-Cap-Resources=lora;gnss`. Harmless without cap-power, so it's best for Store apps.
-- Or in your `Exec`: `Exec=/usr/bin/cap use lora -- /usr/bin/myapp`. This guarantees the Cap is ready before your app starts; it needs `Depends: cap-power`.
+- Or in your `Exec`: `Exec=/usr/bin/cap-power use lora -- /usr/bin/myapp`. This guarantees the Cap is ready before your app starts; it needs `Depends: cap-power`.
 - Or ship `/usr/share/cap-power/apps.d/myapp.conf` containing `exec=/usr/bin/myapp` and `resources=lora`.
 
 There is also a JSON socket API at `/run/cap/ctl`. Missing a Store app from the list? [Open an issue](https://github.com/swares/cap-power/issues).
@@ -52,7 +52,7 @@ Full user and developer documentation: [`pkg/usr/share/doc/cap-power/README.md`]
 If you own a Cap, especially the **Cap CC1101**, run this on battery (USB-C unplugged):
 
 ```bash
-cap report
+cap-power report
 ```
 
 Then open an [issue](https://github.com/swares/cap-power/issues/new?labels=hardware-report) with the file it writes. It checks power-enable polarity, chip identities and current in each state.
@@ -60,7 +60,8 @@ Then open an [issue](https://github.com/swares/cap-power/issues/new?labels=hardw
 ## Build from source
 
 ```
-pkg/                      files installed by the .deb (capd daemon, cap CLI, gpsd hook, systemd unit, config, launcher entry)
+pkg/                      files installed by the .deb (capd daemon, cap-power CLI, systemd unit, tmpfiles rule, config, launcher entry, extras)
+store/ + app-builder.json CardputerZero Store listing (icon, screenshots, metadata)
 app/                      "Cap Power" LVGL v9.5 app (C)
 DEBIAN/                   package metadata and maintainer scripts
 build.sh                  -> dist/cap-power_<ver>_arm64.deb  (cross-builds the app)
