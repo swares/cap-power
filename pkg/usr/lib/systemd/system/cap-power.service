@@ -1,0 +1,17 @@
+[Unit]
+Description=CardputerZero Cap power manager (keeps the Cap asleep until an app needs it)
+Documentation=file:///usr/share/doc/cap-power/README.md
+After=systemd-modules-load.service
+Before=gpsd.service gpsd.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/lib/cap-power/capd.py
+RuntimeDirectory=cap
+RuntimeDirectoryMode=0755
+StateDirectory=cap-power
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

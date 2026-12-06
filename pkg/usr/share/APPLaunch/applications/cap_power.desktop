@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cap Power
+Comment=Keep the Cap asleep until an app needs it
+Exec=/usr/bin/cap-power-app
+Icon=share/images/cap_power.png
+TryExec=/usr/bin/cap-power-app
+Terminal=false
+Categories=Utility;
+StartupNotify=false

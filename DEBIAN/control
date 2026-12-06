@@ -1,0 +1,15 @@
+Package: cap-power
+Version: 0.2.0-1
+Architecture: arm64
+Section: utils
+Priority: optional
+Depends: python3 (>= 3.9)
+Recommends: raspi-utils, gpsd
+Maintainer: Scott Wares <waresscott@gmail.com>
+Homepage: https://github.com/swares/cap-power
+Description: CardputerZero Cap power manager
+ Keeps a Cap (Cap LoRa-1262; Cap CC1101 experimental) unpowered or asleep while
+ nothing uses it, and wakes it when an app needs it. Works on the stock
+ CardputerZero OS and Gh0st OS. Provides the "Cap Power" launcher app, the
+ capd service, the `cap` command (status, use, mode, report) and a gpsd
+ device hook.

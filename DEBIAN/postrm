@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  if [ "$(readlink /etc/gpsd/device-hook 2>/dev/null)" = /usr/lib/cap-power/gpsd-device-hook ]; then
+    rm -f /etc/gpsd/device-hook
+  fi
+  [ -d /run/systemd/system ] && systemctl daemon-reload || true
+fi
+[ "$1" = purge ] && rm -rf /var/lib/cap-power
+exit 0

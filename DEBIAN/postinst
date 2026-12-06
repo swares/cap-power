@@ -1,0 +1,18 @@
+#!/bin/sh
+set -e
+HOOK=/usr/lib/cap-power/gpsd-device-hook
+if [ "$1" = configure ]; then
+  if [ ! -e /etc/gpsd/device-hook ] && [ ! -L /etc/gpsd/device-hook ]; then
+    mkdir -p /etc/gpsd
+    ln -s "$HOOK" /etc/gpsd/device-hook
+  elif [ "$(readlink /etc/gpsd/device-hook 2>/dev/null)" != "$HOOK" ]; then
+    echo "cap-power: /etc/gpsd/device-hook already exists; add this line to it:"
+    echo "  $HOOK \"\$@\""
+  fi
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    systemctl enable cap-power.service >/dev/null 2>&1 || true
+    systemctl restart cap-power.service || true
+  fi
+fi
+exit 0

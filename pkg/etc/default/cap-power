@@ -1,0 +1,37 @@
+# cap-power: CardputerZero Cap power manager settings.
+# Settings changed from the Cap app or `cap set`/`cap mode` are stored in
+# /var/lib/cap-power and override the values here.
+
+# Which Cap is fitted: auto | lora1262 | cc1101 | none   (auto-detected at every boot)
+CAP_PROFILE=auto
+
+# auto: power on demand | on: always powered | off: never powered
+MODE=auto
+
+# Power the Cap when any program opens its devices (/dev/spidev0.1, /dev/ttyS0),
+# even if it does not use `cap use`. Caveat: such a program's very first access can
+# happen before the Cap is ready; if it fails at startup, start it again or use `cap use`.
+AUTO_DETECT_OPENS=yes
+
+# GNSS after its last user leaves:
+#   warm: GNSS standby (~7 mA, wakes in <0.5 s) for WARM_HOLD seconds, then Cap off
+#   off:  Cap off after GRACE seconds (next fix is a ~23 s cold start)
+GNSS_MODE=warm
+WARM_HOLD=600
+
+# Seconds a resource stays ready after its last user leaves (avoids power cycling).
+GRACE=30
+
+# Standby length sent with $PCAS12; re-sent before it runs out.
+GNSS_STANDBY_SECS=600
+
+GNSS_DEV=/dev/serial0
+GNSS_BAUD=115200
+SPI_DEV=/dev/spidev0.1
+RAIL_LED=/sys/class/leds/ext_5v_out
+
+# Cap CC1101 (experimental): POWER_EN polarity, 1 = active high. `cap report` checks this.
+CC1101_PWR_ACTIVE_HIGH=1
+
+# Where `cap report` tells you to submit hardware reports (GitHub "new issue" URL).
+REPORT_URL=https://github.com/swares/cap-power/issues/new

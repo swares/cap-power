@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""cap - control the CardputerZero Cap power manager (capd).
+
+  cap status [--json]                 profile, mode, rail, per-resource state and users, battery
+  cap use RES[,RES] [--tag T] -- CMD  power RES on, run CMD, release when it exits
+  cap mode auto|on|off                auto: on demand | on: always powered | off: never powered
+  cap set KEY VALUE                   GNSS_MODE warm|off, WARM_HOLD s, GRACE s, AUTO_DETECT_OPENS yes|no
+  cap probe                           quick hardware check of the fitted Cap
+  cap report [--out FILE]             full hardware + power report to share (unplug USB-C first)
+  cap hold NAME RES[,RES] / cap unhold NAME   named holds (used by the gpsd hook)
+
+Resources: lora1262 Cap -> gnss, lora     cc1101 Cap (experimental) -> subghz, nfc
+"""
+import json
+import os
+import platform
+import socket
+import subprocess
+import sys
+import time
+import urllib.parse
+
+RUN_DIR = os.environ.get("CAP_RUN_DIR", "/run/cap")
+CONF = os.environ.get("CAP_CONF", "/etc/default/cap-power")
+
+
+class Client:
+    def __init__(self, timeout=None):
+        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.s.settimeout(timeout)
+        self.s.connect(os.path.join(RUN_DIR, "ctl"))
+        self.f = self.s.makefile("rb")
+
+    def call(self, **req):
+        self.s.sendall((json.dumps(req) + "\n").encode())
+        line = self.f.readline()
+        if not line:
+            raise ConnectionError("capd closed the connection")
+        rep = json.loads(line)
+        if not rep.get("ok"):
+            raise RuntimeError(rep.get("error", "failed"))
+        return rep
+
+
+def conf_value(key, default=""):
+    try:
+        with open(CONF) as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                if line.startswith(key + "="):
+                    return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return default
+
+
+def split_res(s):
+    return [r for r in s.split(",") if r]
+
+
+def fmt_status(st):
+    out = [f"capd {st['version']}  profile: {st['profile']}"
+           f"{' (EXPERIMENTAL)' if st['experimental'] else ''}  [{st['detect']}]",
+           f"mode: {st['mode']}   rail: {'ON' if st['rail'] else 'off'}   "
+           + "  ".join(f"{k}={v}" for k, v in st["settings"].items())]
+    for r, v in st["resources"].items():
+        users = ", ".join(v["users"]) or "-"
+        out.append(f"  {r:7} {v['state'] or '-':8} users: {users}")
+    if st["timers"]:
+        out.append("timers: " + "  ".join(f"{k} {v}s" for k, v in st["timers"].items()))
+    b = st.get("battery")
+    if b:
+        out.append(f"battery: {b['capacity']}%  {b['status']}  {b['current_ma']:.0f} mA @ {b['voltage_v']:.2f} V")
+    return "\n".join(out)
+
+
+def os_flavor():
+    if os.path.exists("/usr/bin/gh0st"):
+        return "gh0st"
+    if os.path.exists("/usr/share/APPLaunch"):
+        return "stock"
+    return "unknown"
+
+
+def sysinfo():
+    info = {"kernel": platform.release(), "os_flavor": os_flavor()}
+    try:
+        with open("/etc/os-release") as f:
+            for line in f:
+                if line.startswith("PRETTY_NAME="):
+                    info["os"] = line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    try:
+        with open("/proc/device-tree/model") as f:
+            info["model"] = f.read().strip("\0\n")
+    except OSError:
+        pass
+    try:
+        info["package"] = subprocess.run(["dpkg-query", "-W", "-f=${Version}", "cap-power"],
+                                         capture_output=True, text=True).stdout or "not installed"
+    except OSError:
+        pass
+    return info
+
+
+def cmd_report(args):
+    out = None
+    if "--out" in args:
+        out = args[args.index("--out") + 1]
+    print("Running the hardware report. It switches the Cap on and off and, on battery,")
+    print("measures current in each state. It takes about 1-2 minutes; don't type meanwhile.")
+    try:
+        rep = Client().call(op="report")["report"]
+    except (OSError, RuntimeError) as e:
+        print(f"report failed: {e}", file=sys.stderr)
+        return 1
+    info = sysinfo()
+    title = f"Hardware report: {rep.get('profile')} on {info.get('os_flavor')} ({info.get('package')})"
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    out = out or os.path.expanduser(f"~/cap-report-{rep.get('profile')}-{stamp}.md")
+    exp = rep.get("experimental")
+    lines = [f"# {title}", "",
+             "| | |", "|---|---|"] + [f"| {k} | {v} |" for k, v in info.items()] + [
+             "", "## Results", "", "```json", json.dumps(rep, indent=2), "```", "",
+             "## Notes from the tester", "",
+             "- Does the Cap work in your apps with cap-power installed? (yes/no, which apps)",
+             "- Anything that did not work:", ""]
+    if exp:
+        lines[-3:-3] = ["", "**This profile is EXPERIMENTAL.** Key questions this report answers: "
+                        "`power_en_active`, `cc1101_*` (PARTNUM 0x00 / VERSION expected), `st25r3916` "
+                        "(identity 0x28-0x2F expected) and the current in each state.", ""]
+    with open(out, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"\nReport written to {out}")
+    url = conf_value("REPORT_URL")
+    if url:
+        q = urllib.parse.urlencode({"title": title, "labels": "hardware-report"})
+        print(f"Please open an issue and paste or attach the file:\n  {url}?{q}")
+    else:
+        print("Please share it at https://github.com/swares/cap-power/issues (REPORT_URL is empty).")
+    return 0
+
+
+def cmd_use(args):
+    if "--" not in args or args.index("--") == 0:
+        print("usage: cap use RES[,RES] [--tag T] -- CMD ...", file=sys.stderr)
+        return 2
+    i = args.index("--")
+    opts, cmd = args[:i], args[i + 1:]
+    res = split_res(opts[0])
+    tag = opts[opts.index("--tag") + 1] if "--tag" in opts else os.path.basename(cmd[0])
+    client = None
+    try:
+        client = Client()
+        client.call(op="acquire", res=res, tag=tag)
+    except (OSError, RuntimeError) as e:
+        print(f"cap: warning: could not power {','.join(res)} ({e}); running anyway", file=sys.stderr)
+    try:
+        return subprocess.call(cmd)
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        if client:
+            client.s.close()       # closing the connection releases the lease
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    c, a = argv[0], argv[1:]
+    try:
+        if c == "status":
+            st = Client(5).call(op="status")["status"]
+            print(json.dumps(st, indent=1) if "--json" in a else fmt_status(st))
+        elif c == "use":
+            return cmd_use(a)
+        elif c == "mode":
+            print("mode:", Client().call(op="mode", mode=a[0])["mode"])
+        elif c == "set":
+            Client(10).call(op="set", key=a[0], value=a[1])
+            print(f"{a[0]}={a[1]}")
+        elif c == "hold":
+            Client().call(op="hold", name=a[0], res=split_res(a[1]))
+        elif c == "unhold":
+            Client(10).call(op="unhold", name=a[0])
+        elif c == "probe":
+            print(json.dumps(Client().call(op="probe")["probe"], indent=1))
+        elif c == "report":
+            return cmd_report(a)
+        elif c == "version":
+            print(Client(5).call(op="status")["status"]["version"])
+        else:
+            print(__doc__)
+            return 2
+    except (IndexError, ValueError):
+        print(__doc__)
+        return 2
+    except (OSError, RuntimeError) as e:
+        print(f"cap: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

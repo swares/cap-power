@@ -1,0 +1,31 @@
+cmake_minimum_required(VERSION 3.20)
+project(cap_power_app C)
+
+# LVGL v9.5.0 (same as the CardputerZero Template). Pass -DLVGL_DIR=/path/to/lvgl to skip the download.
+set(LVGL_DIR "" CACHE PATH "Local LVGL v9.5.0 checkout")
+option(CAP_SCREENSHOT "Build the host screenshot tool instead of the device app" OFF)
+
+set(LV_BUILD_CONF_PATH "${CMAKE_CURRENT_SOURCE_DIR}/lv_conf.h" CACHE PATH "" FORCE)
+set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
+
+if(LVGL_DIR)
+  add_subdirectory("${LVGL_DIR}" lvgl EXCLUDE_FROM_ALL)
+else()
+  include(FetchContent)
+  FetchContent_Declare(lvgl GIT_REPOSITORY https://github.com/lvgl/lvgl.git GIT_TAG v9.5.0 GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(lvgl)
+endif()
+
+if(CAP_SCREENSHOT)
+  target_compile_definitions(lvgl PUBLIC CAP_APP_FBDEV=0)
+  add_executable(cap-power-shot main.c)
+  target_compile_definitions(cap-power-shot PRIVATE CAP_SCREENSHOT=1)
+  target_link_libraries(cap-power-shot PRIVATE lvgl)
+else()
+  add_executable(cap-power-app main.c)
+  target_link_libraries(cap-power-app PRIVATE lvgl)
+  # static: no dependency on the device's library versions (stock and Gh0st OS alike)
+  target_link_options(cap-power-app PRIVATE -static)
+endif()
