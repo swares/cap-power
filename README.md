@@ -23,14 +23,14 @@ Keep a **CardputerZero** Cap installed without draining the battery. The Cap sta
 Download the `.deb` from [Releases](https://github.com/swares/cap-power/releases), then:
 
 ```bash
-sudo apt install ./cap-power_0.3.1-1_arm64.deb
+sudo apt install ./cap-power_0.3.2-1_arm64.deb
 ```
 
 Open **Cap Power** from the launcher (reboot if it doesn't show up yet), or use `cap status` in a terminal. Fit or remove a Cap only with the device powered off, and always fit the LoRa antenna first.
 
 ## How apps get the Cap: usually nothing to do
 
-- **About 40 Store apps that use a Cap are recognised when they start** (Meshtastic and MeshCore clients, APRS, LoRa scanners, GPS and mapping apps, Sub-GHz and NFC tools). capd powers the parts each one uses. See `cap apps`.
+- **About 40 Store apps that use a Cap are recognised when they start** (Meshtastic and MeshCore clients, APRS, LoRa scanners, GPS and mapping apps, Sub-GHz and NFC tools). capd powers the parts each one uses, within milliseconds where the kernel reports process starts, otherwise within about a second. See `cap apps`.
 - **cap-power works alongside apps that switch the Cap on themselves** (most Store apps write `ext_5v_out`). capd takes over the switch-on, never puts a part to sleep while a program has its device open, and turns the Cap off after no program uses it. An app switching the Cap off as it exits is respected; capd only switches it back on if something else still needs it.
 - **`cap log`** shows what capd is doing, even on images without a system journal (Gh0st OS).
 - **Auto mode** powers the Cap when any program opens its devices, so unlisted apps work too. Caveat: such an app's very first access can happen before the Cap is ready.

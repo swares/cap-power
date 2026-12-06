@@ -34,7 +34,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import caphw  # noqa: E402
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 CONF = os.environ.get("CAP_CONF", "/etc/default/cap-power")
 STATE_DIR = os.environ.get("CAP_STATE_DIR", "/var/lib/cap-power")
 RUN_DIR = os.environ.get("CAP_RUN_DIR", "/run/cap")
@@ -593,6 +593,22 @@ class ProcConnector:
         cn = struct.pack("=IIIIHH", CN_IDX_PROC, 1, 0, 0, 4, 0) + struct.pack("=I", 1)
         self.sock.send(struct.pack("=IHHII", 16 + len(cn), 3, 0, 0, os.getpid()) + cn)
         self.sock.setblocking(False)
+        self.self_test()
+
+    def self_test(self):
+        """Subscribing works even on kernels built without CONFIG_PROC_EVENTS, where no event
+        ever arrives. Start a throwaway process and require its exec event."""
+        import subprocess
+        import select as _select
+        child = subprocess.Popen(["/bin/true"])
+        child.wait()
+        end = time.monotonic() + 1.0
+        while time.monotonic() < end:
+            if _select.select([self.sock], [], [], 0.1)[0]:
+                if any(k == "exec" and p == child.pid for k, p, _ in self.events()):
+                    return
+        self.sock.close()
+        raise OSError("the kernel sends no process events (CONFIG_PROC_EVENTS off?)")
 
     def events(self):
         out = []
@@ -628,6 +644,7 @@ class Capd:
         self.holds = {}          # name -> [res]
         self.auto = {}           # res -> [comm names]
         self.auto_pids = {}      # res -> {pids holding its devices}
+        self.scan_seen = {}      # pid -> start time (ticks): already checked, not an app
         self.apps = {}           # pid -> rule name (exec-watch)
         self.held_res = set()    # resources whose devices some process has open (last scan)
         self.timers = {}         # key -> deadline (monotonic)
@@ -980,7 +997,19 @@ class Capd:
             for pid in list(self.apps):
                 self.app_exited(pid)
             return
-        alive = set()
+        # Runs every second. Kernel start events miss apps launched inside Gh0st's sandbox
+        # (their own namespaces), so this scan is what catches those. To stay cheap it only
+        # looks at processes it hasn't checked yet, plus young ones (a launcher's helper often
+        # becomes the app a moment after it starts).
+        if self.pc:
+            self.on_proc_events()               # pending start events win over the scan
+        try:
+            with open("/proc/uptime") as f:
+                uptime = float(f.read().split()[0])
+        except OSError:
+            uptime = None
+        tck = os.sysconf("SC_CLK_TCK")
+        alive, seen = set(), {}
         for p in os.listdir("/proc"):
             if not p.isdigit():
                 continue
@@ -988,10 +1017,22 @@ class Capd:
             if pid in self.apps:
                 alive.add(pid)
                 continue
+            try:
+                with open(f"/proc/{pid}/stat") as f:
+                    start = int(f.read().rsplit(")", 1)[1].split()[19])
+            except (OSError, ValueError, IndexError):
+                continue
+            young = uptime is not None and uptime - start / tck < 5
+            if self.scan_seen.get(pid) == start and not young:
+                seen[pid] = start
+                continue
             name = self.registry.match(pid)
             if name:
                 alive.add(pid)
                 self.app_started(pid, name)
+            else:
+                seen[pid] = start
+        self.scan_seen = seen
         for pid in [p for p in self.apps if p not in alive]:
             self.app_exited(pid)
 
@@ -999,6 +1040,7 @@ class Capd:
         for kind, pid, ts in self.pc.events():
             if self.cfg["EXEC_WATCH"] != "yes":
                 continue
+            self.scan_seen.pop(pid, None)
             if kind == "exec":
                 name = self.registry.match(pid)
                 if name:
@@ -1011,6 +1053,7 @@ class Capd:
 
     def reload_registry(self):
         n = self.registry.load()
+        self.scan_seen = {}
         log(f"apps: {n} known app(s) installed")
         self.app_scan()
 
@@ -1171,6 +1214,8 @@ class Capd:
             log(f"auto: inotify unavailable: {e}")
         if self.profile.resources:
             try:
+                if os.environ.get("CAP_NO_PROC_EVENTS") == "1":     # tests: behave like a sandboxed launch
+                    raise OSError("disabled by CAP_NO_PROC_EVENTS")
                 self.pc = ProcConnector()
                 self.sel.register(self.pc.sock, selectors.EVENT_READ, "proc")
             except OSError as e:
@@ -1205,6 +1250,8 @@ class Capd:
                 elif key.data == "ino":
                     if self.pc:
                         self.on_proc_events()
+                    if self.profile.resources:
+                        self.app_scan()         # attribute the opener to its app first
                     self.ino.drain()
                     self.auto_scan()
                     last["scan"] = time.monotonic()
@@ -1219,7 +1266,7 @@ class Capd:
             if (self.auto or self.held_res) and now - last["scan"] > 3:      # catch closes
                 self.auto_scan()
                 last["scan"] = now
-            if self.profile.resources and now - last["apps"] >= (5 if self.pc else 1):
+            if self.profile.resources and now - last["apps"] >= 1:
                 self.app_scan()
                 last["apps"] = now
             if self.profile.resources and now - last["reg"] >= 10:

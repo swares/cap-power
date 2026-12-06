@@ -1,5 +1,5 @@
 Package: cap-power
-Version: 0.3.1-1
+Version: 0.3.2-1
 Architecture: arm64
 Section: utils
 Priority: optional

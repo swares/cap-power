@@ -173,10 +173,17 @@ def cmd_use(args):
 def cmd_log(args):
     path = os.path.join(RUN_DIR, "capd.log")
     n = int(args[args.index("-n") + 1]) if "-n" in args else 40
-    try:
-        with open(path, errors="replace") as f:
-            lines = f.readlines()
-    except OSError:
+    lines = None
+    for i in range(20 if "-f" in args else 1):        # -f: wait up to 10 s, e.g. right after a restart
+        try:
+            with open(path, errors="replace") as f:
+                lines = f.readlines()
+            break
+        except OSError:
+            if i == 0 and "-f" in args:
+                print(f"waiting for {path} ...", file=sys.stderr)
+            time.sleep(0.5)
+    if lines is None:
         print(f"no log yet ({path}); is cap-power running?", file=sys.stderr)
         return 1
     sys.stdout.write("".join(lines[-n:]))

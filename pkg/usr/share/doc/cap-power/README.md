@@ -19,7 +19,7 @@
 ## Install
 
 ```bash
-sudo apt install ./cap-power_0.3.1-1_arm64.deb
+sudo apt install ./cap-power_0.3.2-1_arm64.deb
 ```
 
 Releases and hardware reports: <https://github.com/swares/cap-power>.
@@ -46,7 +46,7 @@ Keys: **Up/Down** (or `;` `.`) select a setting, **Left/Right** (or `,` `/`, Ent
 
 capd powers the Cap whenever any of these is true:
 
-1. **A known app is running.** capd ships a list of the CardputerZero Store apps that use a Cap (`/usr/share/cap-power/known-apps.list`, by package name). It notices when one starts, usually within milliseconds, using the kernel's process events, and powers the parts that app uses. `cap log` shows how and how fast each app was recognised. `cap apps` shows the known apps you have installed and which are running.
+1. **A known app is running.** capd ships a list of the CardputerZero Store apps that use a Cap (`/usr/share/cap-power/known-apps.list`, by package name). It notices when one starts and powers the parts that app uses. Where the kernel sends process events, this happens within milliseconds. Otherwise a light scan of new processes runs every second (`cap status` shows `app detection: proc-connector` or `scan`). `cap log` shows how and how fast each app was recognised. `cap apps` shows the known apps you have installed and which are running.
 2. **A program has the Cap's devices open** (auto mode): `/dev/spidev0.1` (LoRa or Sub-GHz), `/dev/ttyS0` (GNSS), `/dev/spidev0.2` (NFC). This also covers apps that aren't on the list. Caveat: such a program's very first access can happen before the Cap is ready. If it fails right after starting, start it again, or add it as described under "For app developers".
 3. **gpsd is serving a GPS app.** gpsd's device hook wakes the GNSS.
 4. **`cap use`, a systemd service hold, or the socket API.** `meshtasticd.service` gets this automatically through a drop-in.
@@ -79,7 +79,7 @@ Pick one:
 | Where | Add | Behaviour |
 |---|---|---|
 | your launcher entry's `Exec=` | `Exec=/usr/bin/cap use lora -- /usr/bin/myapp` | **guaranteed:** the Cap is ready before your program starts, and released when it exits. If capd isn't running, your program still starts. Needs cap-power installed, so add `Depends: cap-power`. |
-| your launcher entry (`.desktop`) | `X-Cap-Resources=lora;gnss` | capd powers those parts when your `Exec` program starts (kernel process events, usually within milliseconds; otherwise within 1 s). Harmless where cap-power isn't installed, so this is the best choice for Store apps. |
+| your launcher entry (`.desktop`) | `X-Cap-Resources=lora;gnss` | capd powers those parts when your `Exec` program starts: within milliseconds where the kernel sends process events, otherwise within about 1 s. Harmless where cap-power isn't installed, so this is the best choice for Store apps. If your app needs the Cap in its first second, use `cap use` instead. |
 | a file in your package | `/usr/share/cap-power/apps.d/myapp.conf` with `exec=/usr/bin/myapp` and `resources=lora` | the same as above, for services and programs without a launcher entry |
 | a systemd unit | `ExecStartPre=-/usr/bin/cap hold myapp lora` and `ExecStopPost=-/usr/bin/cap unhold myapp` | held for the service's lifetime |
 

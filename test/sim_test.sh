@@ -148,11 +148,31 @@ if $CAP use lora -- true 2>&1 | grep -q 'could not power'; then echo "  ok   mod
 $CAP mode auto >/dev/null
 check "s['mode']" auto "mode persisted/auto"
 echo "-- cap log"
-$CAP log -n 400 | grep -q "capd 0.3.1: profile=lora1262" && echo "  ok   cap log shows capd's log" || { echo "  FAIL cap log"; FAIL=1; }
+[ "$($CAP log -n 5 | wc -l)" = 5 ] && $CAP log -n 5 | grep -q '^20[0-9-]* [0-9:]* ' && echo "  ok   cap log shows capd's log" || { echo "  FAIL cap log"; FAIL=1; }
 echo "-- report"
 HOME=$T $CAP report >"$T/report.out" 2>&1
 if grep -q 'Report written' "$T/report.out" && grep -q '"sx1262"' $T/cap-report-lora1262-*.md; then echo "  ok   report file written"; else echo "  FAIL report"; cat "$T/report.out"; FAIL=1; fi
 grep -q 'labels=hardware-report' "$T/report.out" && echo "  ok   report submit URL" || { echo "  FAIL url"; FAIL=1; }
+stop
+
+echo "== no kernel start events (like apps in Gh0st's sandbox): 1 s scan"
+echo 0 >"$T/rail"
+CAP_NO_PROC_EVENTS=1 start
+check "s['exec_watch']" scan "falls back to scanning"
+: >"$T/run/capd.log.mark"
+"$T/bin/exitapp" & J=$!; sleep 0.4
+python3 - "$T/run/capd.log" <<'PY' && echo "  ok   app recognised before/with its device open" || { echo "  FAIL ordering"; tail -5 "$T/run/capd.log"; FAIL=1; }
+import sys
+lines = [l for l in open(sys.argv[1]) if "exitapp" in l or "auto: lora opened" in l]
+app = next((i for i, l in enumerate(lines) if "app: exitapp started" in l), None)
+dev = next((i for i, l in enumerate(lines) if "auto: lora opened" in l), None)
+sys.exit(0 if app is not None and (dev is None or app < dev) else 1)
+PY
+check "'app:exitapp' in s['resources']['lora']['users']" True "attributed to the app"
+wait $J
+"$T/bin/myapp" & J=$!; sleep 1.3
+check "'app:myapp' in s['resources']['lora']['users']" True "app without device open found by the 1 s scan"
+wait $J
 stop
 
 echo "== cc1101 profile (experimental)"

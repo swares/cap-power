@@ -13,7 +13,8 @@ MODE=auto
 # happen before the Cap is ready; if it fails at startup, start it again or use `cap use`.
 AUTO_DETECT_OPENS=yes
 
-# Power the Cap as soon as a known app starts, before it touches the hardware.
+# Power the Cap as soon as a known app starts, ideally before it touches the hardware:
+# within ms where the kernel sends process events, else a 1 s scan of new processes.
 # Known apps: /usr/share/cap-power/known-apps.list (Store apps), X-Cap-Resources= in a
 # launcher entry, or /usr/share/cap-power/apps.d/ and /etc/cap-power/apps.d/ (*.conf).
 EXEC_WATCH=yes
