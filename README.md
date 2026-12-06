@@ -23,7 +23,7 @@ Keep a **CardputerZero** Cap installed without draining the battery. The Cap sta
 Download the `.deb` from [Releases](https://github.com/swares/cap-power/releases), then:
 
 ```bash
-sudo apt install ./cap-power_0.2.0-1_arm64.deb
+sudo apt install ./cap-power_0.2.0-2_arm64.deb
 ```
 
 Open **Cap Power** from the launcher (reboot if it doesn't show up yet), or use `cap status` in a terminal. Fit or remove a Cap only with the device powered off, and always fit the LoRa antenna first.

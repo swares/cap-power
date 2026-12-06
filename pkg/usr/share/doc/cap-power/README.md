@@ -18,7 +18,7 @@
 ## Install
 
 ```bash
-sudo apt install ./cap-power_0.2.0-1_arm64.deb
+sudo apt install ./cap-power_0.2.0-2_arm64.deb
 ```
 
 Releases and hardware reports: <https://github.com/swares/cap-power>.
