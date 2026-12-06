@@ -68,3 +68,7 @@ App screenshots without a device: `cmake -S app -B build/shot -DCAP_SCREENSHOT=O
 - Gh0st OS: tested with the Gh0st launcher on the stock image, not yet on the standalone Gh0st image.
 
 Maintainer: Scott Wares <waresscott@gmail.com>
+
+## License
+
+MIT, see [LICENSE](LICENSE). The app statically links [LVGL](https://github.com/lvgl/lvgl) v9.5.0, which is also MIT licensed.
