@@ -6,6 +6,7 @@
   cap mode auto|on|off                auto: on demand | on: always powered | off: never powered
   cap set KEY VALUE                   GNSS_MODE warm|off, WARM_HOLD s, GRACE s, AUTO_DETECT_OPENS yes|no
   cap apps                            apps capd powers the Cap for (installed known apps), and which run
+  cap log [-f] [-n N]                 capd's log (last N lines, default 40; -f follows it)
   cap probe                           quick hardware check of the fitted Cap
   cap report [--out FILE]             full hardware + power report to share (unplug USB-C first)
   cap hold NAME RES[,RES] / cap unhold NAME   named holds (used by the gpsd hook)
@@ -169,6 +170,41 @@ def cmd_use(args):
             client.s.close()       # closing the connection releases the lease
 
 
+def cmd_log(args):
+    path = os.path.join(RUN_DIR, "capd.log")
+    n = int(args[args.index("-n") + 1]) if "-n" in args else 40
+    try:
+        with open(path, errors="replace") as f:
+            lines = f.readlines()
+    except OSError:
+        print(f"no log yet ({path}); is cap-power running?", file=sys.stderr)
+        return 1
+    sys.stdout.write("".join(lines[-n:]))
+    if "-f" not in args:
+        return 0
+    try:
+        with open(path, errors="replace") as f:
+            f.seek(0, 2)
+            ino = os.fstat(f.fileno()).st_ino
+            while True:
+                line = f.readline()
+                if line:
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
+                    continue
+                time.sleep(0.5)
+                try:
+                    st = os.stat(path)
+                    if st.st_ino != ino or st.st_size < f.tell():     # trimmed or recreated
+                        f.close()
+                        f = open(path, errors="replace")
+                        ino = os.fstat(f.fileno()).st_ino
+                except OSError:
+                    pass
+    except KeyboardInterrupt:
+        return 0
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__)
@@ -201,6 +237,8 @@ def main(argv):
                     print(f"    source: {a['source']}")
                     for p in a["programs"]:
                         print(f"    {p}")
+        elif c == "log":
+            return cmd_log(a)
         elif c == "probe":
             print(json.dumps(Client().call(op="probe")["probe"], indent=1))
         elif c == "report":

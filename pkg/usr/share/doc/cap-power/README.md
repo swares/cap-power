@@ -19,7 +19,7 @@
 ## Install
 
 ```bash
-sudo apt install ./cap-power_0.3.0-1_arm64.deb
+sudo apt install ./cap-power_0.3.1-1_arm64.deb
 ```
 
 Releases and hardware reports: <https://github.com/swares/cap-power>.
@@ -46,14 +46,14 @@ Keys: **Up/Down** (or `;` `.`) select a setting, **Left/Right** (or `,` `/`, Ent
 
 capd powers the Cap whenever any of these is true:
 
-1. **A known app is running.** capd ships a list of the CardputerZero Store apps that use a Cap (`/usr/share/cap-power/known-apps.list`, by package name). It notices when one starts, usually within milliseconds, using the kernel's process events, and powers the parts that app uses. `cap apps` shows the known apps you have installed and which are running.
+1. **A known app is running.** capd ships a list of the CardputerZero Store apps that use a Cap (`/usr/share/cap-power/known-apps.list`, by package name). It notices when one starts, usually within milliseconds, using the kernel's process events, and powers the parts that app uses. `cap log` shows how and how fast each app was recognised. `cap apps` shows the known apps you have installed and which are running.
 2. **A program has the Cap's devices open** (auto mode): `/dev/spidev0.1` (LoRa or Sub-GHz), `/dev/ttyS0` (GNSS), `/dev/spidev0.2` (NFC). This also covers apps that aren't on the list. Caveat: such a program's very first access can happen before the Cap is ready. If it fails right after starting, start it again, or add it as described under "For app developers".
 3. **gpsd is serving a GPS app.** gpsd's device hook wakes the GNSS.
 4. **`cap use`, a systemd service hold, or the socket API.** `meshtasticd.service` gets this automatically through a drop-in.
 
 **Apps that switch the Cap on by themselves.** Most Store apps write `/sys/class/leds/ext_5v_out` directly. capd works alongside them:
 - If an app switches the Cap on, capd takes over. It never puts a part to sleep while a program has that part's device open, and it switches the Cap off only after no program uses it and the delay (`GRACE`, 30 s) has passed.
-- If an app switches the Cap off while something else still uses it, capd switches it back on and logs a warning.
+- If an app switches the Cap off and it is the only user (normally because it's exiting), capd accepts that. If another app, a `cap use` lease, a hold or Mode On still needs the Cap, capd switches it back on and logs it.
 
 Set `EXTERNAL_RAIL=ignore` in `/etc/default/cap-power` to leave such apps completely alone.
 
@@ -66,6 +66,7 @@ Set `EXTERNAL_RAIL=ignore` in `/etc/default/cap-power` to leave such apps comple
 | `cap mode auto\|on\|off` | on demand / always powered / never powered |
 | `cap set GNSS_MODE warm\|off` | warm: GNSS standby for `WARM_HOLD` after use (fast wake). off: Cap off (next fix is a ~23 s cold start) |
 | `cap set WARM_HOLD 600` / `cap set GRACE 30` | seconds |
+| `cap log [-f]` | capd's recent log (`-f` follows it). Kept in RAM at `/run/cap/capd.log`, so it works on images without a system journal, such as Gh0st OS. |
 | `cap probe` | quick hardware check |
 | `cap report` | full hardware and power report to share (unplug USB-C first so current can be measured) |
 

@@ -34,7 +34,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import caphw  # noqa: E402
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 CONF = os.environ.get("CAP_CONF", "/etc/default/cap-power")
 STATE_DIR = os.environ.get("CAP_STATE_DIR", "/var/lib/cap-power")
 RUN_DIR = os.environ.get("CAP_RUN_DIR", "/run/cap")
@@ -56,8 +56,29 @@ RUNTIME_KEYS = {"GNSS_MODE": ("warm", "off"), "WARM_HOLD": None, "GRACE": None,
 LOW_POWER = ("sleep", "standby", "off")
 
 
+LOG_KEEP = 400
+_log_lines = []
+
+
 def log(*a):
-    print(*a, file=sys.stderr, flush=True)
+    """stderr (journal, where the image keeps one) plus /run/cap/capd.log (RAM, last LOG_KEEP
+    lines) so `cap log` works on images without a journal (Gh0st OS turns logging off)."""
+    msg = " ".join(str(x) for x in a)
+    print(msg, file=sys.stderr, flush=True)
+    _log_lines.append(time.strftime("%Y-%m-%d %H:%M:%S ") + msg)
+    path = os.path.join(RUN_DIR, "capd.log")
+    try:
+        os.makedirs(RUN_DIR, exist_ok=True)
+        if len(_log_lines) > LOG_KEEP:
+            del _log_lines[:-LOG_KEEP // 2]
+            with open(path, "w") as f:          # trim the file to the kept tail
+                f.write("\n".join(_log_lines) + "\n")
+        else:
+            with open(path, "a") as f:
+                f.write(_log_lines[-1] + "\n")
+        os.chmod(path, 0o644)
+    except OSError:
+        pass
 
 
 def load_conf():
@@ -545,7 +566,7 @@ class AppRegistry:
             pass
         try:
             with open(f"/proc/{pid}/cmdline", "rb") as f:
-                argv = f.read().split(b"\0")[:3]
+                argv = f.read().split(b"\0")      # whole command line: launchers wrap apps (sh -c, bwrap)
             for a in argv:
                 a = a.decode(errors="replace")
                 if a.startswith("/"):
@@ -583,11 +604,12 @@ class ProcConnector:
             if len(d) < 60:
                 continue
             what, = struct.unpack_from("=I", d, 36)
+            ts, = struct.unpack_from("=Q", d, 44)            # ns, CLOCK_MONOTONIC
             pid, tgid = struct.unpack_from("=ii", d, 52)
             if what == PROC_EVENT_EXEC:
-                out.append(("exec", tgid))
+                out.append(("exec", tgid, ts))
             elif what == PROC_EVENT_EXIT and pid == tgid:
-                out.append(("exit", tgid))
+                out.append(("exit", tgid, ts))
 
 
 # ======================================================================= daemon
@@ -605,6 +627,7 @@ class Capd:
         self.leases = {}         # id -> {"conn":, "res": [...], "tag":}
         self.holds = {}          # name -> [res]
         self.auto = {}           # res -> [comm names]
+        self.auto_pids = {}      # res -> {pids holding its devices}
         self.apps = {}           # pid -> rule name (exec-watch)
         self.held_res = set()    # resources whose devices some process has open (last scan)
         self.timers = {}         # key -> deadline (monotonic)
@@ -700,6 +723,33 @@ class Capd:
             if not self.needed(r):
                 self.timer(f"release:{r}", int(self.cfg["GRACE"]))
 
+    def owner_of(self, pid):
+        """The app a process belongs to (it or an ancestor matched exec-watch), else the process."""
+        p = pid
+        for _ in range(16):
+            if p in self.apps:
+                return f"app:{self.apps[p]}"
+            try:
+                with open(f"/proc/{p}/stat") as f:
+                    p = int(f.read().rsplit(")", 1)[1].split()[1])
+            except (OSError, ValueError, IndexError):
+                break
+            if p <= 1:
+                break
+        return f"pid:{pid}"
+
+    def owners(self):
+        """Distinct parties using the Cap right now."""
+        o = set()
+        if self.mode == "on":
+            o.add("mode:on")
+        o |= {f"lease:{l['tag']}" for l in self.leases.values()}
+        o |= {f"hold:{n}" for n in self.holds}
+        o |= {f"app:{n}" for n in self.apps.values()}
+        for pids in self.auto_pids.values():
+            o |= {self.owner_of(p) for p in pids}
+        return o
+
     def check_rail(self):
         if not self.rail.available() or not self.profile.resources:
             return
@@ -715,8 +765,14 @@ class Capd:
             self.publish()
         elif not actual and self.rail_on:
             users = sorted({u for r in self.profile.resources for u in self.users(r)})
+            owners = self.owners()
             self.set_rail(False)
-            if users and self.mode != "off":
+            if users and len(owners) <= 1 and all(o.startswith(("app:", "pid:")) for o in owners):
+                # The only user is one app (with its own open devices): it switched the Cap off
+                # itself, normally as it exits. Respect that instead of power-cycling the Cap.
+                log(f"rail: switched off by its only user {sorted(owners)} - accepting")
+                self.profile.before_rail_off()
+            elif users and self.mode != "off":
                 log(f"rail: switched off outside capd while in use by {users} - switching it back on")
                 for r in self.profile.resources:
                     if self.needed(r):
@@ -856,12 +912,14 @@ class Capd:
         if not devres:
             return
         h = holders([d for d in devres if os.path.exists(d)])
-        want = {}
+        want, want_pids = {}, {}
         for dev, pids in h.items():
             for r in devres[dev]:
                 if pids:
                     want.setdefault(r, []).extend(sorted({comm(p) for p in pids}))
+                    want_pids.setdefault(r, set()).update(pids)
         self.held_res = set(want)
+        self.auto_pids = want_pids
         if self.cfg["AUTO_DETECT_OPENS"] != "yes" or self.mode == "off":
             if self.auto:
                 self.auto.clear()
@@ -872,7 +930,7 @@ class Capd:
         for r in self.profile.resources:
             before, after = self.auto.get(r), want.get(r)
             if after and not before:
-                log(f"auto: {r} opened by {after}")
+                log(f"auto: {r} opened by {after} (pid {','.join(map(str, sorted(want_pids[r])))})")
                 self.auto[r] = after
                 try:
                     self.bring_up(r)
@@ -890,12 +948,14 @@ class Capd:
             self.publish()
 
     # ---------------------------------------------------------- exec-watch
-    def app_started(self, pid, name):
+    def app_started(self, pid, name, via="scan"):
         if pid in self.apps:
             return
+        first = name not in self.apps.values()
         self.apps[pid] = name
         res = [r for r in self.registry.rules[name]["resources"] if r in self.profile.resources]
-        log(f"app: {name} started (pid {pid}) -> {res or 'nothing on this Cap'}")
+        if first:
+            log(f"app: {name} started (pid {pid}, seen via {via}) -> {res or 'nothing on this Cap'}")
         if self.mode == "off":
             return
         for r in res:
@@ -936,13 +996,14 @@ class Capd:
             self.app_exited(pid)
 
     def on_proc_events(self):
-        for kind, pid in self.pc.events():
+        for kind, pid, ts in self.pc.events():
             if self.cfg["EXEC_WATCH"] != "yes":
                 continue
             if kind == "exec":
                 name = self.registry.match(pid)
                 if name:
-                    self.app_started(pid, name)
+                    lag = (time.monotonic_ns() - ts) / 1e6
+                    self.app_started(pid, name, f"exec event, +{lag:.0f} ms")
                 elif pid in self.apps:           # exec'd into something else
                     self.app_exited(pid)
             else:
@@ -1128,7 +1189,11 @@ class Capd:
         while not stop:
             nxt = min(self.timers.values(), default=time.monotonic() + 1)
             timeout = max(0.05, min(1.0, nxt - time.monotonic()))
-            for key, _ in self.sel.select(timeout):
+            ready = self.sel.select(timeout)
+            # process starts first, then device opens: an app that starts and opens a device in
+            # the same instant is then seen as the app it is, not just as an open device
+            ready.sort(key=lambda e: {"proc": 0, "ino": 1}.get(e[0].data, 2))
+            for key, _ in ready:
                 if key.data == "srv":
                     try:
                         c, _ = srv.accept()
@@ -1138,6 +1203,8 @@ class Capd:
                     except BlockingIOError:
                         pass
                 elif key.data == "ino":
+                    if self.pc:
+                        self.on_proc_events()
                     self.ino.drain()
                     self.auto_scan()
                     last["scan"] = time.monotonic()

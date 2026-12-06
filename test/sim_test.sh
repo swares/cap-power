@@ -23,6 +23,9 @@ DPKG_INFO=$T/dpkg
 REPORT_URL=https://github.com/swares/cap-power/issues/new
 C
 # three fake apps, one per registration method
+# exitapp behaves like the Store apps: opens the radio, then on exit restores ext_5v_out to 0
+printf '#!/usr/bin/env python3\nimport time\nf=open("%s")\ntime.sleep(1.5)\nopen("%s","w").write("0")\ntime.sleep(1)\n' "$T/spidev" "$T/rail" >"$T/bin/exitapp"; chmod +x "$T/bin/exitapp"
+printf 'name=exitapp\nexec=%s\nresources=lora\n' "$T/bin/exitapp" >"$T/apps.d/exitapp.conf"
 for a in myapp deskapp storeapp; do
   printf '#!/usr/bin/env python3\nimport time\ntime.sleep(2.5)\n' >"$T/bin/$a"; chmod +x "$T/bin/$a"
 done
@@ -44,7 +47,7 @@ start
 check "s['profile']" lora1262 "detected LoRa-1262 via 0x43"
 check "s['rail']" False "rail off at start"
 grep -q '^profile=lora1262$' "$T/run/status.txt" && grep -q '^res=lora|off|$' "$T/run/status.txt" && echo "  ok   status.txt for the app" || { echo "  FAIL status.txt"; FAIL=1; }
-check "s['apps_known']" 3 "3 known apps (apps.d, X-Cap-Resources, Store list)"
+check "s['apps_known']" 4 "4 known apps (apps.d x2, X-Cap-Resources, Store list)"
 echo "-- cap use lora: fast power-up, nothing slept at power-up"
 $CAP use lora --tag demo -- python3 -c "import time;time.sleep(2.5)" & J=$!
 sleep 0.5
@@ -82,10 +85,25 @@ check "s['rail']" True "rail switched back on for the user"
 railfile 255 "sysfs rail re-asserted"
 check "s['resources']['lora']['state']" active "lora re-activated"
 wait $J; sleep 3.5
+echo "-- an app switches the Cap off as it exits, and is the only user: accepted"
+"$T/bin/exitapp" & J=$!; sleep 0.8
+check "'app:exitapp' in s['resources']['lora']['users']" True "exitapp holds lora"
+sleep 1.8
+check "s['rail']" False "its own switch-off accepted (no power-cycle)"
+railfile 0 "sysfs rail stays off"
+wait $J; sleep 1
+grep -q "switched off by its only user" "$T/run/capd.log" && echo "  ok   logged as accepted" || { echo "  FAIL accept log"; FAIL=1; }
+echo "-- same app while a lease also uses the Cap: reverted"
+$CAP use lora --tag other -- python3 -c "import time;time.sleep(4)" & K=$!
+sleep 0.5; "$T/bin/exitapp" & J=$!; sleep 2.6
+check "s['rail']" True "switched back on for the other user"
+railfile 255 "sysfs rail re-asserted"
+wait $J; wait $K; sleep 3
 echo "-- exec-watch: apps.d rule"
 "$T/bin/myapp" & J=$!; sleep 0.6
 check "'app:myapp' in s['resources']['lora']['users']" True "myapp start powers lora"
 check "s['apps_running']" "['myapp']" "listed as running"
+grep -q "app: myapp started (pid [0-9]*, seen via exec event" "$T/run/capd.log" && echo "  ok   recognised from the kernel start event" || { echo "  FAIL exec event"; grep 'app: myapp' "$T/run/capd.log"; FAIL=1; }
 wait $J; sleep 1.5
 check "s['resources']['lora']['users']" "[]" "myapp exit releases"
 echo "-- exec-watch: X-Cap-Resources in a .desktop file"
@@ -129,6 +147,8 @@ check "s['rail']" False "mode off: rail off"
 if $CAP use lora -- true 2>&1 | grep -q 'could not power'; then echo "  ok   mode off refuses leases (app still runs)"; else echo "  FAIL mode off"; FAIL=1; fi
 $CAP mode auto >/dev/null
 check "s['mode']" auto "mode persisted/auto"
+echo "-- cap log"
+$CAP log -n 400 | grep -q "capd 0.3.1: profile=lora1262" && echo "  ok   cap log shows capd's log" || { echo "  FAIL cap log"; FAIL=1; }
 echo "-- report"
 HOME=$T $CAP report >"$T/report.out" 2>&1
 if grep -q 'Report written' "$T/report.out" && grep -q '"sx1262"' $T/cap-report-lora1262-*.md; then echo "  ok   report file written"; else echo "  FAIL report"; cat "$T/report.out"; FAIL=1; fi

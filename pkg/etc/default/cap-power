@@ -19,8 +19,9 @@ AUTO_DETECT_OPENS=yes
 EXEC_WATCH=yes
 
 # Apps that switch /sys/class/leds/ext_5v_out themselves:
-#   adopt:  capd takes over a switch-on (turns the Cap off once no program uses it), and
-#           switches it back on if an app turns it off while something else still uses it
+#   adopt:  capd takes over a switch-on (turns the Cap off once no program uses it). If an app
+#           switches it off, capd accepts that when the app is the only user (it is exiting),
+#           and switches it back on if another app, a `cap use` lease, a hold or Mode On needs it
 #   ignore: leave whatever apps do alone
 EXTERNAL_RAIL=adopt
 
