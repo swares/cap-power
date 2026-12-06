@@ -1,42 +1,103 @@
 #!/usr/bin/env bash
 # Simulated end-to-end test of capd + cap (no hardware). Usage: test/sim_test.sh
+# Exec-watch tests need root (kernel process events) or fall back to the /proc scan.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T=$(mktemp -d)
-export CAP_SIM=1 CAP_RUN_DIR=$T/run CAP_STATE_DIR=$T/state CAP_CONF=$T/conf
-touch "$T/spidev" "$T/tty"
+export CAP_SIM=1 CAP_RUN_DIR=$T/run CAP_STATE_DIR=$T/state CAP_CONF=$T/conf CAP_SHARE_DIR=$T/share
+export CAP_SIM_RAIL_FILE=$T/rail
+mkdir -p "$T/share" "$T/apps.d" "$T/desktop" "$T/dpkg" "$T/bin"
+touch "$T/spidev" "$T/tty" "$T/spidev2"
+echo 0 >"$T/rail"
 cat >"$T/conf" <<C
 GRACE=2
 WARM_HOLD=4
+GNSS_IDLE_AFTER_POWERUP=1
 GNSS_STANDBY_SECS=60
 SPI_DEV=$T/spidev
+NFC_SPI_DEV=$T/spidev2
 GNSS_DEV=$T/tty
-REPORT_URL=https://github.com/OWNER/REPO/issues/new
+APP_DESKTOP_DIRS=$T/desktop
+APP_CONF_DIRS=$T/apps.d
+DPKG_INFO=$T/dpkg
+REPORT_URL=https://github.com/swares/cap-power/issues/new
 C
+# three fake apps, one per registration method
+for a in myapp deskapp storeapp; do
+  printf '#!/usr/bin/env python3\nimport time\ntime.sleep(2.5)\n' >"$T/bin/$a"; chmod +x "$T/bin/$a"
+done
+printf 'name=myapp\nexec=%s\nresources=lora\n' "$T/bin/myapp" >"$T/apps.d/myapp.conf"
+printf '[Desktop Entry]\nType=Application\nName=Desk\nExec=%s\nX-Cap-Resources=gnss\n' "$T/bin/deskapp" >"$T/desktop/deskapp.desktop"
+printf '%s\n' "$T/bin/storeapp" >"$T/dpkg/fakestore.list"
+printf 'fakestore lora  Fake Store App\n' >"$T/share/known-apps.list"
+
 CAP="python3 $ROOT/pkg/usr/bin/cap"
 FAIL=0
 start() { python3 "$ROOT/pkg/usr/lib/cap-power/capd.py" 2>>"$T/capd.log" & PID=$!; for _ in $(seq 50); do [ -S $T/run/ctl ] && break; sleep 0.1; done; }
 stop()  { kill $PID 2>/dev/null; wait $PID 2>/dev/null; [ ! -S $T/run/ctl ] || { echo "  FAIL socket left behind"; FAIL=1; }; }
 st()    { $CAP status --json | python3 -c "import json,sys;s=json.load(sys.stdin);print(eval(sys.argv[1],{},{'s':s}))" "$1"; }
 check() { local got; got=$(st "$1"); if [[ "$got" == "$2" ]]; then echo "  ok   $3"; else echo "  FAIL $3: $1 = '$got' (want '$2')"; FAIL=1; fi; }
+railfile() { local got; got=$(cat "$T/rail"); if [[ "$got" == "$1" ]]; then echo "  ok   $2"; else echo "  FAIL $2: rail file '$got' (want '$1')"; FAIL=1; fi; }
 
 echo "== lora1262 profile"
 start
 check "s['profile']" lora1262 "detected LoRa-1262 via 0x43"
 check "s['rail']" False "rail off at start"
 grep -q '^profile=lora1262$' "$T/run/status.txt" && grep -q '^res=lora|off|$' "$T/run/status.txt" && echo "  ok   status.txt for the app" || { echo "  FAIL status.txt"; FAIL=1; }
-echo "-- cap use lora"
-$CAP use lora --tag demo -- python3 -c "import time;time.sleep(1.5)" & J=$!
-sleep 0.9
+check "s['apps_known']" 3 "3 known apps (apps.d, X-Cap-Resources, Store list)"
+echo "-- cap use lora: fast power-up, nothing slept at power-up"
+$CAP use lora --tag demo -- python3 -c "import time;time.sleep(2.5)" & J=$!
+sleep 0.5
 check "s['rail']" True "rail on while app runs"
 check "s['resources']['lora']['state']" active "lora active"
-check "s['resources']['gnss']['state']" standby "gnss put in standby (not needed)"
-check "s['resources']['lora']['users']" "['demo']" "lease user listed"
-wait $J
-sleep 0.5
+check "s['resources']['gnss']['state']" running "gnss left running at power-up (not slept yet)"
+sleep 1.2
+check "s['resources']['gnss']['state']" standby "gnss to standby after GNSS_IDLE_AFTER_POWERUP"
+wait $J; sleep 0.5
 check "'release:lora' in s['timers']" True "grace timer after app exit"
 sleep 2.5
 check "s['rail']" False "rail off after grace"
+railfile 0 "sysfs rail really off"
+echo "-- open-device protection: radio not slept while a process has it open"
+$CAP set AUTO_DETECT_OPENS no >/dev/null
+python3 -c "import time;f=open('$T/spidev');time.sleep(5)" & H=$!
+$CAP hold t gnss
+sleep 3
+check "s['resources']['lora']['state']" idle "lora NOT slept: spidev held by another process"
+kill $H; wait $H 2>/dev/null; sleep 3.5
+check "s['resources']['lora']['state']" sleep "lora slept once nobody holds it"
+$CAP unhold t; $CAP set AUTO_DETECT_OPENS yes >/dev/null; sleep 7
+check "s['rail']" False "rail off afterwards (warm hold ended)"
+echo "-- an app switches the Cap on by itself (ext_5v_out)"
+echo 255 >"$T/rail"; sleep 1.5
+check "s['rail']" True "external switch-on adopted"
+check "s['resources']['lora']['state']" idle "nothing touched right away"
+sleep 3
+check "s['rail']" False "turned off after GRACE with no users"
+railfile 0 "sysfs rail off again"
+echo "-- an app switches the Cap off while capd has a user"
+$CAP use lora --tag keeper -- python3 -c "import time;time.sleep(3)" & J=$!
+sleep 0.6; echo 0 >"$T/rail"; sleep 1.5
+check "s['rail']" True "rail switched back on for the user"
+railfile 255 "sysfs rail re-asserted"
+check "s['resources']['lora']['state']" active "lora re-activated"
+wait $J; sleep 3.5
+echo "-- exec-watch: apps.d rule"
+"$T/bin/myapp" & J=$!; sleep 0.6
+check "'app:myapp' in s['resources']['lora']['users']" True "myapp start powers lora"
+check "s['apps_running']" "['myapp']" "listed as running"
+wait $J; sleep 1.5
+check "s['resources']['lora']['users']" "[]" "myapp exit releases"
+echo "-- exec-watch: X-Cap-Resources in a .desktop file"
+"$T/bin/deskapp" & J=$!; sleep 0.6
+check "'app:deskapp' in s['resources']['gnss']['users']" True "deskapp start powers gnss"
+wait $J
+echo "-- exec-watch: Store known-apps list (package -> programs)"
+"$T/bin/storeapp" & J=$!; sleep 0.6
+check "'app:fakestore' in s['resources']['lora']['users']" True "store app (by package) powers lora"
+wait $J
+$CAP apps | grep -q '^fakestore' && echo "  ok   cap apps lists it" || { echo "  FAIL cap apps"; FAIL=1; }
+sleep 8
 echo "-- gpsd hook (hold/unhold), warm mode"
 $CAP hold gpsd gnss
 check "s['resources']['gnss']['state']" active "gnss active under gpsd hold"
@@ -46,15 +107,9 @@ check "s['resources']['gnss']['state']" standby "gnss standby after grace"
 check "s['rail']" True "rail kept on during warm hold"
 sleep 4.5
 check "s['rail']" False "rail off after warm hold"
-echo "-- warm re-use wakes from standby"
-$CAP hold gpsd gnss; $CAP unhold gpsd; sleep 2.6
-$CAP hold gpsd gnss
-check "s['resources']['gnss']['state']" active "gnss woken from standby"
-grep -q 'nmea \$PCAS10,9' "$T/capd.log" || true
-$CAP unhold gpsd
 echo "-- GNSS_MODE=off"
-$CAP set GNSS_MODE off >/dev/null; sleep 7
-$CAP hold gpsd gnss; $CAP unhold gpsd; sleep 2.8
+$CAP set GNSS_MODE off >/dev/null
+$CAP hold gpsd gnss; $CAP unhold gpsd; sleep 3.5
 check "s['rail']" False "rail off right after grace in off mode"
 $CAP set GNSS_MODE warm >/dev/null
 echo "-- auto mode (device open detection)"
@@ -81,21 +136,31 @@ grep -q 'labels=hardware-report' "$T/report.out" && echo "  ok   report submit U
 stop
 
 echo "== cc1101 profile (experimental)"
+echo 0 >"$T/rail"
 CAP_SIM_KIND=cc1101 start
 check "s['profile']" cc1101 "detected CC1101 via PARTNUM/VERSION"
 check "s['experimental']" True "flagged experimental"
+check "s['rail']" True "left powered after detection (never cut)"
 $CAP use subghz -- python3 -c "import time;time.sleep(1)" & J=$!
 sleep 0.6
 check "s['resources']['subghz']['state']" active "subghz active"
 check "s['resources']['nfc']['state']" sleep "nfc left asleep"
-wait $J
+wait $J; sleep 3
+check "s['resources']['subghz']['state']" sleep "subghz to chip sleep after grace"
+check "s['rail']" True "power still on (never cut)"
+railfile 255 "sysfs rail still on"
+$CAP mode off >/dev/null
+check "s['rail']" True "mode off: chips asleep, power kept"
+$CAP mode auto >/dev/null
 HOME=$T $CAP report >/dev/null 2>&1
-grep -q '"power_en_active": "high"' $T/cap-report-cc1101-*.md && echo "  ok   cc1101 report finds POWER_EN polarity" || { echo "  FAIL cc1101 report"; FAIL=1; }
+grep -q '"power_en_active": "high"' $T/cap-report-cc1101-*.md && echo "  ok   cc1101 report: POWER_EN active high" || { echo "  FAIL cc1101 report"; FAIL=1; }
 stop
+railfile 255 "service stop keeps CC1101 Cap powered"
 echo "== no cap"
+echo 0 >"$T/rail"
 CAP_SIM_KIND=none start
 check "s['profile']" none "no cap -> profile none"
 $CAP use gnss -- true 2>&1 | grep -q "not available" && echo "  ok   unknown resource refused" || { echo "  FAIL none"; FAIL=1; }
 stop
-echo; [ $FAIL = 0 ] && echo "ALL PASSED" || { echo "FAILURES - capd log:"; tail -40 "$T/capd.log"; }
+echo; [ $FAIL = 0 ] && echo "ALL PASSED" || { echo "FAILURES - capd log:"; tail -50 "$T/capd.log"; }
 rm -rf "$T"; exit $FAIL

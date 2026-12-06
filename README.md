@@ -7,7 +7,7 @@ Keep a **CardputerZero** Cap installed without draining the battery. The Cap sta
 | Cap | Support | Resources |
 |---|---|---|
 | Cap LoRa-1262 (SX1262 LoRa + AT6668 GNSS) | tested on hardware | `gnss`, `lora` |
-| Cap CC1101 (CC1101 Sub-GHz + ST25R3916 NFC) | **experimental, untested**: please send a `cap report` | `subghz`, `nfc` |
+| Cap CC1101 (CC1101 Sub-GHz + ST25R3916 NFC) | **experimental**: pins confirmed from other apps' sources, not yet run with cap-power (please send a `cap report`) | `subghz`, `nfc` |
 
 ## What it saves (Cap LoRa-1262, measured at the battery)
 
@@ -23,16 +23,26 @@ Keep a **CardputerZero** Cap installed without draining the battery. The Cap sta
 Download the `.deb` from [Releases](https://github.com/swares/cap-power/releases), then:
 
 ```bash
-sudo apt install ./cap-power_0.2.0-2_arm64.deb
+sudo apt install ./cap-power_0.3.0-1_arm64.deb
 ```
 
 Open **Cap Power** from the launcher (reboot if it doesn't show up yet), or use `cap status` in a terminal. Fit or remove a Cap only with the device powered off, and always fit the LoRa antenna first.
 
-## How apps get the Cap
+## How apps get the Cap: usually nothing to do
 
-- **GPS apps using gpsd** wake the GNSS automatically (gpsd device hook). Set `DEVICES="/dev/serial0"` in `/etc/default/gpsd`.
-- **Auto mode** (default) powers the Cap when any program opens `/dev/spidev0.1` or `/dev/ttyS0`. Caveat: that program's very first access can happen before the Cap is ready; if it fails at startup, start it again or use `cap use`.
-- **App developers:** `cap use lora -- /usr/bin/my-app` guarantees the Cap is ready before your app starts and releases it when the app exits. There is also a small JSON socket API at `/run/cap/ctl`.
+- **About 40 Store apps that use a Cap are recognised when they start** (Meshtastic and MeshCore clients, APRS, LoRa scanners, GPS and mapping apps, Sub-GHz and NFC tools). capd powers the parts each one uses. See `cap apps`.
+- **cap-power works alongside apps that switch the Cap on themselves** (most Store apps write `ext_5v_out`). capd takes over the switch-on, never puts a part to sleep while a program has its device open, and turns the Cap off after no program uses it.
+- **Auto mode** powers the Cap when any program opens its devices, so unlisted apps work too. Caveat: such an app's very first access can happen before the Cap is ready.
+- **GPS apps using gpsd** wake the GNSS through gpsd's device hook. On install, gpsd is pointed at the Cap's GNSS if it has no device yet.
+- **`meshtasticd`** gets the radio through a systemd drop-in.
+
+### For app developers: one line
+
+- In your `.desktop` file: `X-Cap-Resources=lora;gnss`. Harmless without cap-power, so it's best for Store apps.
+- Or in your `Exec`: `Exec=/usr/bin/cap use lora -- /usr/bin/myapp`. This guarantees the Cap is ready before your app starts; it needs `Depends: cap-power`.
+- Or ship `/usr/share/cap-power/apps.d/myapp.conf` containing `exec=/usr/bin/myapp` and `resources=lora`.
+
+There is also a JSON socket API at `/run/cap/ctl`. Missing a Store app from the list? [Open an issue](https://github.com/swares/cap-power/issues).
 
 Full user and developer documentation: [`pkg/usr/share/doc/cap-power/README.md`](pkg/usr/share/doc/cap-power/README.md) (installed to `/usr/share/doc/cap-power/`).
 
@@ -66,6 +76,8 @@ App screenshots without a device: `cmake -S app -B build/shot -DCAP_SCREENSHOT=O
 - The maximum `$PCAS12` standby duration isn't measured; capd re-arms every 600 s.
 - Leakage into an unpowered Cap through the shared SPI/UART pins isn't measured yet.
 - Gh0st OS: tested with the Gh0st launcher on the stock image, not yet on the standalone Gh0st image.
+- The known-apps list was built from Store descriptions plus the sources of 14 apps. Coexistence with those apps is tested in simulation; real Store apps have not yet been tested on hardware.
+- Cap CC1101: power is never switched off once on (it shares SPI with the display); its chips sleep instead (about 140 µA).
 
 Maintainer: Scott Wares <waresscott@gmail.com>
 

@@ -8,10 +8,21 @@ CAP_PROFILE=auto
 # auto: power on demand | on: always powered | off: never powered
 MODE=auto
 
-# Power the Cap when any program opens its devices (/dev/spidev0.1, /dev/ttyS0),
+# Power the Cap when any program opens its devices (/dev/spidev0.1, /dev/ttyS0, /dev/spidev0.2),
 # even if it does not use `cap use`. Caveat: such a program's very first access can
 # happen before the Cap is ready; if it fails at startup, start it again or use `cap use`.
 AUTO_DETECT_OPENS=yes
+
+# Power the Cap as soon as a known app starts, before it touches the hardware.
+# Known apps: /usr/share/cap-power/known-apps.list (Store apps), X-Cap-Resources= in a
+# launcher entry, or /usr/share/cap-power/apps.d/ and /etc/cap-power/apps.d/ (*.conf).
+EXEC_WATCH=yes
+
+# Apps that switch /sys/class/leds/ext_5v_out themselves:
+#   adopt:  capd takes over a switch-on (turns the Cap off once no program uses it), and
+#           switches it back on if an app turns it off while something else still uses it
+#   ignore: leave whatever apps do alone
+EXTERNAL_RAIL=adopt
 
 # GNSS after its last user leaves:
 #   warm: GNSS standby (~7 mA, wakes in <0.5 s) for WARM_HOLD seconds, then Cap off
@@ -22,16 +33,22 @@ WARM_HOLD=600
 # Seconds a resource stays ready after its last user leaves (avoids power cycling).
 GRACE=30
 
+# Seconds the GNSS runs after a power-up for something else (e.g. LoRa) before standby.
+GNSS_IDLE_AFTER_POWERUP=3
+
 # Standby length sent with $PCAS12; re-sent before it runs out.
 GNSS_STANDBY_SECS=600
 
 GNSS_DEV=/dev/serial0
 GNSS_BAUD=115200
 SPI_DEV=/dev/spidev0.1
+# Cap CC1101 NFC (ST25R3916): M5Stack's overlay spi0-spidev2-gpio22-overlay creates this
+NFC_SPI_DEV=/dev/spidev0.2
 RAIL_LED=/sys/class/leds/ext_5v_out
 
-# Cap CC1101 (experimental): POWER_EN polarity, 1 = active high. `cap report` checks this.
-CC1101_PWR_ACTIVE_HIGH=1
+# Cap CC1101 (experimental): time the Cap needs after power-on before it answers on SPI.
+# Its power is never switched off again (shares SPI with the display; see the README).
+CC1101_SETTLE_MS=1500
 
 # Where `cap report` tells you to submit hardware reports (GitHub "new issue" URL).
 REPORT_URL=https://github.com/swares/cap-power/issues/new

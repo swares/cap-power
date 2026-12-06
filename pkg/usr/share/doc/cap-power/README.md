@@ -1,33 +1,38 @@
 # cap-power: keep your CardputerZero Cap asleep until an app needs it
 
-`cap-power` lets you leave a Cap fitted without draining the battery. The Cap is unpowered or asleep while nothing uses it, and it wakes when an app needs it. It works on the stock CardputerZero OS and on Gh0st OS.
+`cap-power` lets you leave a Cap fitted without draining the battery. The Cap is unpowered or asleep while nothing uses it, and it wakes when an app needs it. It works on the stock CardputerZero OS and on Gh0st OS, and alongside the Store apps that switch the Cap on by themselves.
 
 | Cap | Support | Resources |
 |---|---|---|
-| Cap LoRa-1262 (SX1262 + AT6668 GNSS) | tested | `gnss`, `lora` |
-| Cap CC1101 (CC1101 + ST25R3916 NFC) | **experimental, untested** (please run `cap report`) | `subghz`, `nfc` |
+| Cap LoRa-1262 (SX1262 + AT6668 GNSS) | tested on hardware | `gnss`, `lora` |
+| Cap CC1101 (CC1101 + ST25R3916 NFC) | **experimental**: pins confirmed from other apps' sources, not yet run with cap-power (please run `cap report`) | `subghz`, `nfc` |
 
 ## What it saves (Cap LoRa-1262, measured at the battery)
 
 | State | Extra current |
 |---|---|
 | Cap powered and unmanaged | about +51 mA (about 21% less idle runtime) |
+| LoRa in use, GNSS in standby | about +8–11 mA |
 | GNSS in standby, radio asleep (warm mode) | about +7 mA |
 | Cap off (default whenever nothing needs it) | 0 |
 
 ## Install
 
 ```bash
-sudo apt install ./cap-power_0.2.0-2_arm64.deb
+sudo apt install ./cap-power_0.3.0-1_arm64.deb
 ```
 
 Releases and hardware reports: <https://github.com/swares/cap-power>.
+
+During installation, if gpsd has no device configured (`DEVICES=""` in `/etc/default/gpsd`) and a Cap LoRa-1262 is fitted, the installer sets `DEVICES="/dev/serial0"`. An existing gpsd setting is never changed.
+
+Install and remove the Cap only with the device **powered off**, and always fit the LoRa antenna first.
 
 ## The Cap Power app
 
 Open **Cap Power** from the launcher (stock or Gh0st). It shows:
 - which Cap is fitted, whether it's powered, and battery %/mA
-- each part's state (off / sleep / standby / active) and which app is using it
+- each part's state (off / idle / running / sleep / standby / active) and what is using it
 
 | Setting | Values | What it does |
 |---|---|---|
@@ -35,21 +40,29 @@ Open **Cap Power** from the launcher (stock or Gh0st). It shows:
 | GNSS when idle | Warm / Off | after the last GPS user: standby for the warm time, or Cap off |
 | Warm time | 1–60 min | how long Warm keeps the GPS in standby |
 
-Keys: **Up/Down** (or `;` `.`) select a setting, **Left/Right** (or `,` `/`, Enter) change it, **hold Esc** (or `` ` ``) to exit. The app needs no root; it talks to the capd service.
+Keys: **Up/Down** (or `;` `.`) select a setting, **Left/Right** (or `,` `/`, Enter) change it, **hold Esc** (or `` ` ``) to exit. The app needs no root; it talks to the capd service. `cap status` shows the same information in a terminal.
 
-`cap status` shows the same information in a terminal.
+## How apps get the Cap: usually nothing to do
 
-Install and remove the Cap only with the device **powered off**, and always fit the LoRa antenna first.
+capd powers the Cap whenever any of these is true:
 
-## Everyday use
+1. **A known app is running.** capd ships a list of the CardputerZero Store apps that use a Cap (`/usr/share/cap-power/known-apps.list`, by package name). It notices when one starts, usually within milliseconds, using the kernel's process events, and powers the parts that app uses. `cap apps` shows the known apps you have installed and which are running.
+2. **A program has the Cap's devices open** (auto mode): `/dev/spidev0.1` (LoRa or Sub-GHz), `/dev/ttyS0` (GNSS), `/dev/spidev0.2` (NFC). This also covers apps that aren't on the list. Caveat: such a program's very first access can happen before the Cap is ready. If it fails right after starting, start it again, or add it as described under "For app developers".
+3. **gpsd is serving a GPS app.** gpsd's device hook wakes the GNSS.
+4. **`cap use`, a systemd service hold, or the socket API.** `meshtasticd.service` gets this automatically through a drop-in.
 
-You usually don't need to do anything:
-- **gpsd clients** (any GPS app that uses gpsd) wake the GNSS automatically through the gpsd device hook.
-- **Auto mode** (on by default) powers the Cap whenever any program opens `/dev/spidev0.1` or `/dev/ttyS0`. **Caveat:** such a program's very first access can happen before the Cap is ready. If an app fails right after starting, start it again, or launch it with `cap use`.
+**Apps that switch the Cap on by themselves.** Most Store apps write `/sys/class/leds/ext_5v_out` directly. capd works alongside them:
+- If an app switches the Cap on, capd takes over. It never puts a part to sleep while a program has that part's device open, and it switches the Cap off only after no program uses it and the delay (`GRACE`, 30 s) has passed.
+- If an app switches the Cap off while something else still uses it, capd switches it back on and logs a warning.
+
+Set `EXTERNAL_RAIL=ignore` in `/etc/default/cap-power` to leave such apps completely alone.
+
+**Nothing is put to sleep the moment the Cap powers up**, because an app may already be talking to it. The GNSS goes to standby a few seconds after a power-up it wasn't needed for (`GNSS_IDLE_AFTER_POWERUP`). The radio goes to sleep only after `GRACE` with nobody holding it open. Warm hold applies only after the GNSS was actually used.
 
 | Command | What it does |
 |---|---|
-| `cap status` | profile, mode, power, each resource's state and users, battery current |
+| `cap status` | profile, mode, power, each part's state and users, running apps, battery current |
+| `cap apps [-v]` | known Cap apps installed (with their programs when `-v` is given), and which are running |
 | `cap mode auto\|on\|off` | on demand / always powered / never powered |
 | `cap set GNSS_MODE warm\|off` | warm: GNSS standby for `WARM_HOLD` after use (fast wake). off: Cap off (next fix is a ~23 s cold start) |
 | `cap set WARM_HOLD 600` / `cap set GRACE 30` | seconds |
@@ -58,18 +71,26 @@ You usually don't need to do anything:
 
 Defaults live in `/etc/default/cap-power`. Changes made with `cap set` or `cap mode` are kept in `/var/lib/cap-power`.
 
-## For app developers
+## For app developers: one line, and it just works
 
-The most reliable way: wrap your program so the Cap is ready before it starts and released when it exits:
+Pick one:
 
-```
-cap use lora -- /usr/bin/my-lora-app --args
-cap use gnss,lora -- /usr/bin/my-tracker
-```
+| Where | Add | Behaviour |
+|---|---|---|
+| your launcher entry's `Exec=` | `Exec=/usr/bin/cap use lora -- /usr/bin/myapp` | **guaranteed:** the Cap is ready before your program starts, and released when it exits. If capd isn't running, your program still starts. Needs cap-power installed, so add `Depends: cap-power`. |
+| your launcher entry (`.desktop`) | `X-Cap-Resources=lora;gnss` | capd powers those parts when your `Exec` program starts (kernel process events, usually within milliseconds; otherwise within 1 s). Harmless where cap-power isn't installed, so this is the best choice for Store apps. |
+| a file in your package | `/usr/share/cap-power/apps.d/myapp.conf` with `exec=/usr/bin/myapp` and `resources=lora` | the same as above, for services and programs without a launcher entry |
+| a systemd unit | `ExecStartPre=-/usr/bin/cap hold myapp lora` and `ExecStopPost=-/usr/bin/cap unhold myapp` | held for the service's lifetime |
 
-In a systemd unit: `ExecStart=/usr/bin/cap use lora -- /usr/bin/my-lora-app`.
+Resources: `lora`, `gnss` (Cap LoRa-1262); `subghz`, `nfc` (Cap CC1101). Resources that don't exist on the fitted Cap are ignored.
 
-If capd isn't running, `cap use` prints a warning and runs your program anyway.
+You don't need to write `ext_5v_out` yourself. If you do, capd works alongside it (see above).
+
+**When your app starts:**
+- `lora`: the SX1262 is awake (STDBY_RC) and the antenna switch (PI4IOE5V6408 P0) is on.
+- `gnss`: NMEA is streaming on `/dev/serial0` at 115200.
+- `subghz`: the CC1101 is awake.
+- `nfc`: the Cap is powered; enable the ST25R3916's oscillator yourself.
 
 **Socket API:** `/run/cap/ctl` (Unix stream socket, open to all local users). Send one JSON object per line and read one JSON reply per line:
 
@@ -77,46 +98,41 @@ If capd isn't running, `cap use` prints a warning and runs your program anyway.
 {"op":"acquire","res":["lora"],"tag":"my-app"}  ->  {"ok":true,"lease":7,"profile":"lora1262"}
 ```
 
-The lease lasts until you send `{"op":"release","lease":7}` or close the connection, so a crash releases it too. Other ops: `status`, `mode`, `set`, `hold`/`unhold` (named holds), `probe`, `report`. Live state is in `/run/cap/status.json`, with a flat `key=value` copy in `/run/cap/status.txt`.
+The lease lasts until you send `{"op":"release","lease":7}` or close the connection, so a crash releases it too. Other ops: `status`, `apps`, `mode`, `set`, `hold`/`unhold`, `probe`, `report`. Live state is in `/run/cap/status.json`, with a flat `key=value` copy in `/run/cap/status.txt`.
 
-**When your lease starts:**
-- `lora`: the SX1262 is awake (STDBY_RC) and the antenna switch (PI4IOE5V6408 P0) is on.
-- `gnss`: NMEA is streaming on `/dev/serial0` at 115200.
-- `subghz`: the CC1101 is woken from power-down; the Cap's POWER_EN (G26) is on.
-
-Don't run gpsd with `-n` (it would keep the GNSS open and powered forever).
+Missing a Store app from the list? Open an issue at <https://github.com/swares/cap-power/issues>.
 
 ## gpsd
 
-Point gpsd at the Cap's GNSS in `/etc/default/gpsd`: `DEVICES="/dev/serial0"`. The package links `/etc/gpsd/device-hook` to its hook, unless you already have a hook; in that case it prints a line to add to yours.
+The package links `/etc/gpsd/device-hook` to its hook, unless you already have a hook; in that case it prints a line to add to yours. Don't run gpsd with `-n`, which would keep the GNSS open and powered forever.
 
 ## Cap CC1101 (experimental)
 
-The pins below are inferred from M5Stack's documentation by connector position, and are **not verified**:
+Pins, confirmed from the ZeroSub and SubGHz apps' sources and M5Stack's reference apps:
 
 | Signal | Zero pin |
 |---|---|
 | CC1101 CS | G7 (CE1, `/dev/spidev0.1`) |
 | GDO0 | G15 |
-| RF_SW0 | G14 |
-| POWER_EN | G26 (assumed active high) |
-| NFC IRQ | G23 |
-| NFC CS | G22 (not a hardware chip select; manual) |
+| RF_SW0 | G14 (RF_SW1 is driven by the CC1101's own GDO2 pin) |
+| POWER_EN | G26, active high; the Cap needs about 1.5 s after power-on before it answers |
+| NFC (ST25R3916) | `/dev/spidev0.2` via M5Stack's `spi0-spidev2-gpio22-overlay` (CS2 = G22), SPI mode 1; IRQ on G23 |
 
-RF_SW1 isn't on the connector. On this profile, G14 and G15 are taken off the UART, so the serial port and gpsd are not available.
+**Power is never switched off on this Cap once it's on.** It shares its SPI bus with the display, and cutting its supply can freeze the screen; M5Stack's own Cap-CC1101 apps never switch it off either. Instead, capd puts both chips to sleep (about 140 µA) when they aren't used. On this profile, G14 and G15 aren't available for the serial port or gpsd.
 
-**If you own one, please run `cap report` and submit the file.** It checks the POWER_EN polarity, the CC1101 and ST25R3916 identity, and the current in each state.
+**If you own one, please run `cap report` and submit the file.**
 
 ## Gh0st OS
 
-capd is a system service, so Gh0st's app sandbox doesn't affect it. Gh0st's isolation notes say sandboxed apps keep their user, groups and devices, and that a socket a root service opens to them is open to every app. So the Cap Power app and `cap use` should reach `/run/cap/ctl` from the sandbox. This isn't tested on a device yet; if the app says "Service not running" while `cap status` works in a terminal, please report it.
+capd is a system service, so Gh0st's app sandbox doesn't affect it. Gh0st's isolation notes say sandboxed apps keep their user, groups and devices, and that a socket a root service opens to them is open to every app. So the Cap Power app and `cap use` reach `/run/cap/ctl`. This is tested with the Gh0st launcher on the stock image, not yet on the standalone Gh0st image.
 
 ## Known gaps
 
-- GNSS standby uses `$PCAS12,<s>` and wakes on `$PCAS10,9`. Whether satellite data survives standby (hot fix) isn't measured yet.
+- Whether satellite data survives GNSS standby (hot fix) isn't measured yet.
 - The maximum `PCAS12` duration isn't measured; capd re-sends standby every `GNSS_STANDBY_SECS` (600 s, a value that has been tested).
 - Leakage into an unpowered Cap through the shared SPI/UART pins isn't measured yet.
+- The known-apps list was built from the Store's descriptions and the sources of 14 apps. Entries for the other apps are based on their descriptions.
 
 ## Uninstall
 
-`sudo apt remove cap-power`. Stopping the service switches the Cap off.
+`sudo apt remove cap-power`. Stopping the service switches a Cap LoRa-1262 off; a Cap CC1101 is left powered with both chips asleep.

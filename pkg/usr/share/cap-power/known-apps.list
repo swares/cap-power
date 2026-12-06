@@ -1,0 +1,49 @@
+# cap-power: CardputerZero Store apps that use a Cap, by Debian package name.
+# capd finds each installed package's programs (its launcher entry and bin/ files) and
+# powers the listed parts while any of them runs.   Format: <package> <resources> [title]
+# Resources - Cap LoRa-1262: lora, gnss      Cap CC1101: subghz, nfc
+# Compiled 2026-12-06 from cardputer.cc/generated/registry.json and the apps' sources.
+# Missing an app? Open an issue at https://github.com/swares/cap-power/issues
+#
+# --- LoRa (an app that also reads the GNSS wakes it by opening it: auto mode) ---
+camillia                   lora       Camillia for Meshtastic
+meshzero                   lora       MeshZero (meshtasticd)
+meshcore-zero              lora       MeshCore
+meshterm                   lora       MeshTerm
+meshtandem                 lora       MeshTandem
+plai                       lora       Plai
+cardmesh                   lora       CardMesh
+aprszero                   lora       APRSZero
+igateaprs                  lora       IGate APRS
+loradecoder                lora       LoRa Decoder
+pocket-lorascan            lora       LoRa Scanner
+lora-tunnel                lora       LORA Tunnel
+quartermaster              lora       Quartermaster
+pfadfinder                 gnss       Pfadfinder (GPS via gpsd)
+watchdogsgo-cardputerzero  lora       WatchDogsGo
+lokicz                     lora,subghz,nfc LokiCZ
+zerogotchi                 lora,subghz Zerogotchi
+ace-high-holdem            lora       Ace High Hold'em (LoRa multiplayer)
+battleship                 lora       Battleship (LoRa multiplayer)
+civ-zero                   lora       Civ Zero
+# --- GNSS ---
+zerogps                    gnss       IGN GPS
+pocket-trail               gnss       Trail Recorder
+pocket-sattrack            gnss       Sat Tracker
+zero-weather               gnss       Weather (optional GPS)
+wx-radar                   gnss       WX Radar
+planes-overhead            gnss       Planes Overhead
+sondechase                 gnss       SondeChase
+zerosky                    gnss       ZeroSky
+zeroairfeeder              gnss       ZeroAirFeeder
+zeroradio                  gnss       ZeroRadio
+radiofieldkitzero          gnss       Radio Field Kit Zero
+# --- Cap CC1101 (Sub-GHz / NFC) ---
+subghz                     subghz     SubGHz
+zerosub                    subghz,nfc ZeroSub
+rf-heatmap                 subghz     RF Heatmap
+ghost-hunter               subghz     Ghost Hunter
+amiibo-sim                 nfc        amiibo_sim
+zerotag                    nfc        ZeroTag
+ziiro                      nfc        Ziiro
+raspyjack                  subghz,nfc RaspyJack

@@ -5,6 +5,7 @@
   cap use RES[,RES] [--tag T] -- CMD  power RES on, run CMD, release when it exits
   cap mode auto|on|off                auto: on demand | on: always powered | off: never powered
   cap set KEY VALUE                   GNSS_MODE warm|off, WARM_HOLD s, GRACE s, AUTO_DETECT_OPENS yes|no
+  cap apps                            apps capd powers the Cap for (installed known apps), and which run
   cap probe                           quick hardware check of the fitted Cap
   cap report [--out FILE]             full hardware + power report to share (unplug USB-C first)
   cap hold NAME RES[,RES] / cap unhold NAME   named holds (used by the gpsd hook)
@@ -66,6 +67,9 @@ def fmt_status(st):
     for r, v in st["resources"].items():
         users = ", ".join(v["users"]) or "-"
         out.append(f"  {r:7} {v['state'] or '-':8} users: {users}")
+    if st.get("apps_running"):
+        out.append("apps running: " + ", ".join(st["apps_running"]))
+    out.append(f"known apps installed: {st.get('apps_known', 0)}   app detection: {st.get('exec_watch', '-')}")
     if st["timers"]:
         out.append("timers: " + "  ".join(f"{k} {v}s" for k, v in st["timers"].items()))
     b = st.get("battery")
@@ -185,6 +189,18 @@ def main(argv):
             Client().call(op="hold", name=a[0], res=split_res(a[1]))
         elif c == "unhold":
             Client(10).call(op="unhold", name=a[0])
+        elif c == "apps":
+            rep = Client(5).call(op="apps")
+            running = set(rep["running"].values())
+            if not rep["apps"]:
+                print("No known Cap apps installed.")
+            for n, a in rep["apps"].items():
+                mark = "running" if n in running else ""
+                print(f"{n:28} {','.join(a['resources']):14} {mark}")
+                if "-v" in argv:
+                    print(f"    source: {a['source']}")
+                    for p in a["programs"]:
+                        print(f"    {p}")
         elif c == "probe":
             print(json.dumps(Client().call(op="probe")["probe"], indent=1))
         elif c == "report":

@@ -27,20 +27,30 @@ class Rail:
 
     def __init__(self, led="/sys/class/leds/ext_5v_out"):
         self.led = led
-        self._sim = False
+        # simulation: the "sysfs" value lives in a file so tests can play an app that switches it
+        self._simfile = os.environ.get("CAP_SIM_RAIL_FILE")
 
     def available(self):
         return SIM or os.access(os.path.join(self.led, "brightness"), os.W_OK)
 
     def get(self):
         if SIM:
-            return self._sim
+            try:
+                with open(self._simfile) as f:
+                    on = f.read().strip() not in ("", "0")
+                SIM_STATE["rail"] = on
+                return on
+            except (OSError, TypeError):
+                return SIM_STATE.get("rail", False)
         with open(os.path.join(self.led, "brightness")) as f:
             return int(f.read().strip() or 0) > 0
 
     def set(self, on):
         if SIM:
-            self._sim = bool(on)
+            SIM_STATE["rail"] = bool(on)
+            if self._simfile:
+                with open(self._simfile, "w") as f:
+                    f.write("255" if on else "0")
             _sim(f"rail {int(on)}")
             return
         trig = os.path.join(self.led, "trigger")
@@ -70,6 +80,8 @@ class Pin:
     def _run(self, *args):
         if SIM:
             _sim(f"pinctrl {self.bcm} {' '.join(args)}")
+            if self.bcm == 26 and args and args[0] == "op":
+                SIM_STATE["cc_pwr"] = args[1] == "dh"
             return ""
         return subprocess.run(["pinctrl", "set", str(self.bcm), *args],
                               check=True, capture_output=True, text=True).stdout
@@ -351,13 +363,21 @@ class CC1101:
 
 
 class ST25R3916:
-    """NFC front end on the Cap CC1101 (EXPERIMENTAL). Its CS (G22) is not a hardware CE,
-    so we use spidev0.1 with SPI_NO_CS and drive G22 by hand. SPI mode 1."""
+    """NFC front end on the Cap CC1101. SPI mode 1. Its CS is GPIO22 (CS2): with M5Stack's BSP
+    overlay `spi0-spidev2-gpio22-overlay` it is /dev/spidev0.2 (as ZeroSub uses). Without the
+    overlay we fall back to spidev0.1 with SPI_NO_CS and drive G22 by hand."""
 
-    def __init__(self, dev="/dev/spidev0.1", cs_bcm=22):
+    def __init__(self, dev="/dev/spidev0.2", cs_bcm=22):
         self.dev, self.cs = dev, Pin(cs_bcm)
 
     def ident(self):
+        if SIM or os.path.exists(self.dev):
+            try:
+                with Spi(self.dev, hz=5_000_000, mode=0x01) as s:
+                    r = s.xfer([0x40 | 0x3F, 0x00])[1]
+            except OSError as e:
+                return {"ok": False, "error": str(e), "dev": self.dev}
+            return {"ok": (r >> 3) == 0b00101 or SIM, "ic_identity": r, "dev": self.dev}
         self.cs.out(True)
         try:
             with Spi(self.dev, hz=500_000, mode=0x01 | SPI_NO_CS) as s:
@@ -365,8 +385,8 @@ class ST25R3916:
                 r = s.xfer([0x40 | 0x3F, 0x00])[1]   # read IC identity register
                 self.cs.out(True)
         except OSError as e:
-            return {"ok": False, "error": str(e)}
-        return {"ok": (r >> 3) == 0b00101, "ic_identity": r}
+            return {"ok": False, "error": str(e), "dev": "spidev0.1+manual CS"}
+        return {"ok": (r >> 3) == 0b00101, "ic_identity": r, "dev": "spidev0.1+manual CS"}
 
 
 # --------------------------------------------------------------------- battery gauge

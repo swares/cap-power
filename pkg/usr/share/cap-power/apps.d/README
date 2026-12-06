@@ -1,0 +1,10 @@
+Drop-in app rules for cap-power (one file per app, *.conf). Example:
+
+  # /etc/cap-power/apps.d/myapp.conf   (or /usr/share/cap-power/apps.d/ from a package)
+  name=myapp
+  exec=/usr/bin/myapp /usr/lib/myapp/worker
+  resources=lora,gnss
+  # package=myapp        (alternative to exec=: use every program of an installed package)
+
+capd re-reads these within ~10 s, or at once on `sudo systemctl reload cap-power`.
+The same can be said in a launcher entry with one line:  X-Cap-Resources=lora;gnss
