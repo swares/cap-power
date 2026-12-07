@@ -77,7 +77,7 @@ App screenshots without a device: `cmake -S app -B build/shot -DCAP_SCREENSHOT=O
 - Whether the GNSS keeps satellite data through standby (hot fix) isn't measured yet.
 - The maximum `$PCAS12` standby duration isn't measured; capd re-arms every 600 s.
 - Leakage into an unpowered Cap through the shared SPI/UART pins isn't measured yet.
-- Gh0st OS: tested with the Gh0st launcher on the stock image, not yet on the standalone Gh0st image.
+- Tested on hardware on **Gh0st OS** only; not yet on the official CardputerZero image (support there is based on its documentation and app template: same launcher entries, same Debian base).
 - The known-apps list was built from Store descriptions plus the sources of 14 apps. Coexistence with those apps is tested in simulation; real Store apps have not yet been tested on hardware.
 - Cap CC1101: power is never switched off once on (it shares SPI with the display); its chips sleep instead (about 140 µA).
 

@@ -131,7 +131,7 @@ Pins, confirmed from the ZeroSub and SubGHz apps' sources and M5Stack's referenc
 
 ## Gh0st OS
 
-capd is a system service, so Gh0st's app sandbox doesn't affect it. Gh0st's isolation notes say sandboxed apps keep their user, groups and devices, and that a socket a service opens to them is open to every app, so the Cap Power app and `cap-power use` reach `/run/cap/ctl`. This is tested with the Gh0st launcher on the stock image, not yet on the standalone Gh0st image.
+capd is a system service, so Gh0st's app sandbox doesn't affect it. Gh0st's isolation notes say sandboxed apps keep their user, groups and devices, and that a socket a service opens to them is open to every app, so the Cap Power app and `cap-power use` reach `/run/cap/ctl`. This is tested on hardware on Gh0st OS. The official CardputerZero image is not tested yet; support there is based on its documentation and app template (same launcher entries, same Debian base).
 
 **Without root, capd counts opens and closes of the Cap's devices** (kernel file notifications) rather than reading other processes' file tables. So for a program run by another user, `cap-power status` shows `auto:(device open)` instead of the program's name.
 
